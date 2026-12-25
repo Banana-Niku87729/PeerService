@@ -1,2 +1,2 @@
 # PeerService
-PeerLINE &amp; PeerVIDEO
+PeerLINE &amp; PeerVIDEOの公開リポジトリ
