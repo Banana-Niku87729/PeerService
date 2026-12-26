@@ -1,0 +1,8 @@
+<resources>
+    <color name="ic_background">#FFFFFF</color>
+    <color name="window">#FFFFFF</color>
+    <style name="Theme.PeerLINE" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+        <item name="android:colorAccent">#05A24A</item>
+    </style>
+</resources>

@@ -1,0 +1,8 @@
+# ローカル確認専用(デプロイしない)。本番のルートと同じように、1つのアドレスでPeerLINEとPeerVIDEOを開けるようにする
+name = "peer-dev-router"
+main = "router.js"
+compatibility_date = "2025-09-01"
+services = [
+  { binding = "PEERLINE", service = "peerline" },
+  { binding = "PEERVIDEO", service = "peervideo" },
+]

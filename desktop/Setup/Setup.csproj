@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>PeerLINE-Setup</AssemblyName>
+    <RootNamespace>PeerLine.Setup</RootNamespace>
+    <AssemblyTitle>PeerLINE セットアップ</AssemblyTitle>
+    <ApplicationManifest>..\PeerLINE\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- build.ps1 が、アプリ本体をまとめて作る -->
+    <EmbeddedResource Include="payload.zip" LogicalName="payload.zip" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="Microsoft.CSharp" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 手元のサーバー(http)につなぐのは、開発用のビルドだけ -->
+    <application android:usesCleartextTraffic="true" />
+</manifest>

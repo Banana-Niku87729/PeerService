@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#06c755">
+  <meta name="robots" content="noindex">
+  <title>ID・パスワードの再設定 - PeerLINE</title>
+  <link rel="icon" type="image/png" sizes="300x300" href="/peerline/peerline.png">
+  <link rel="manifest" href="/peerline/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="stylesheet" href="/peerline/style.css">
+  <script src="/peerline/forgot.js" defer></script>
+</head>
+<body class="page">
+  <main class="page-card">
+    <div class="logo-title">PeerLINE</div>
+    <h1 id="page-title">ID・パスワードの再設定</h1>
+
+    <!-- 申請フォーム -->
+    <form id="request-form" class="hidden" autocomplete="off">
+      <p>本人であることを確認するため、次の質問に答えてください。管理者が確認し、結果は送信後に表示されるURLでお知らせします。</p>
+      <p class="note">入力した内容は、本人確認のために管理者が読みます。対応が終わると削除されます。</p>
+
+      <fieldset>
+        <legend>忘れたもの</legend>
+        <label class="setting-row"><input type="radio" name="kind" value="password" /><span>パスワード</span></label>
+        <label class="setting-row"><input type="radio" name="kind" value="id" /><span>ID</span></label>
+        <label class="setting-row"><input type="radio" name="kind" value="both" /><span>IDとパスワードの両方</span></label>
+      </fieldset>
+
+      <div id="id-field" class="field hidden">
+        <label for="account-id">あなたのID</label>
+        <input type="text" id="account-id" autocapitalize="none" spellcheck="false" maxlength="20" placeholder="例: alice" />
+      </div>
+
+      <div class="field">
+        <label for="past-names">過去に使っていた名前</label>
+        <p class="note">1行に1つずつ。5つまで。</p>
+        <textarea id="past-names" rows="2" maxlength="500"></textarea>
+        <label class="setting-row"><input type="checkbox" id="no-names" /><span>名前を変えたことがない</span></label>
+      </div>
+
+      <div class="field">
+        <label for="past-files">過去に送信した添付ファイルの名前（1件以上）</label>
+        <p class="note">1行に1つずつ。端末で名前を変えていないファイルを、拡張子まで正確に。例: IMG_1234.jpg</p>
+        <textarea id="past-files" rows="2" maxlength="600"></textarea>
+        <label class="setting-row"><input type="checkbox" id="no-files" /><span>ファイルを送ったことがない</span></label>
+      </div>
+
+      <div class="field">
+        <span class="field-label" id="messages-label">過去に送信したメッセージ（5件以上）</span>
+        <p class="note">1文字も違わないように入力してください。「おはよう」のような誰でも送る文は避け、できるだけ別々のトークから選ぶと、本人だと確認しやすくなります。</p>
+        <div id="past-messages" role="group" aria-labelledby="messages-label"></div>
+        <button type="button" id="add-message" class="header-btn">＋ 入力欄を増やす</button>
+      </div>
+
+      <div class="field">
+        <label for="comment">補足（任意）</label>
+        <textarea id="comment" rows="2" maxlength="500"></textarea>
+      </div>
+
+      <p id="request-error" class="error" role="alert"></p>
+      <button type="submit" id="request-submit" class="wide">申請する</button>
+    </form>
+
+    <!-- 結果の確認 -->
+    <section id="receive" class="hidden">
+      <div id="save-url" class="callout hidden">
+        <strong>このページのURLを必ず保存してください。</strong>
+        <p>結果はこのページでしか確認できません。URLを知っている人は誰でも再設定できるので、ほかの人には教えないでください。</p>
+        <input type="text" id="receive-url" readonly aria-label="確認用のURL" />
+        <button type="button" id="copy-url">URLをコピー</button>
+      </div>
+      <p id="receive-status" class="receive-status" role="status"></p>
+      <p id="receive-text"></p>
+      <blockquote id="receive-message" class="receive-message hidden"></blockquote>
+      <a id="reset-link" class="link-button hidden"></a>
+      <button type="button" id="push-btn" class="header-btn hidden">🔔 結果が出たらこの端末に通知する</button>
+      <p id="push-message" class="note" role="status"></p>
+      <p id="receive-number" class="note"></p>
+    </section>
+
+    <!-- 再設定 -->
+    <form id="reset-form" class="hidden">
+      <p id="reset-intro"></p>
+      <div id="new-id-field" class="field hidden">
+        <label for="new-id">ID</label>
+        <p id="new-id-note" class="note">今のIDのままでよければ、変更せずに進んでください。変えると、前のIDではログインできなくなります。</p>
+        <input type="text" id="new-id" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" />
+      </div>
+      <div id="new-password-field" class="field hidden">
+        <label for="new-password">新しいパスワード（8文字以上）</label>
+        <input type="password" id="new-password" autocomplete="new-password" maxlength="128" />
+        <label for="new-password2">新しいパスワード（確認）</label>
+        <input type="password" id="new-password2" autocomplete="new-password" maxlength="128" />
+      </div>
+      <p class="note">再設定すると、すべての端末からログアウトします。</p>
+      <p id="reset-error" class="error" role="alert"></p>
+      <button type="submit" id="reset-submit" class="wide">再設定する</button>
+    </form>
+
+    <section id="reset-done" class="hidden">
+      <p>再設定が終わりました。次のIDでログインしてください。</p>
+      <p id="done-id" class="done-id"></p>
+    </section>
+
+    <p id="page-error" class="error" role="alert"></p>
+    <p class="page-links"><a href="/peerline/">ログイン画面へ</a></p>
+  </main>
+</body>
+</html>

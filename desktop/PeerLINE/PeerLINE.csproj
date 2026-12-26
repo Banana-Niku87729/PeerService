@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>PeerLINE</AssemblyName>
+    <RootNamespace>PeerLine</RootNamespace>
+    <!-- 通知の送信元として、この名前が表示される -->
+    <AssemblyTitle>PeerLINE</AssemblyTitle>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Net.Http" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
+    <EmbeddedResource Include="PeerLINE.ico" LogicalName="PeerLINE.ico" />
+  </ItemGroup>
+</Project>

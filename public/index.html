@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#06c755">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>PeerLINE</title>
+  <link rel="icon" type="image/png" sizes="300x300" href="peerline.png">
+  <link rel="apple-touch-icon" href="peerline-192.png">
+  <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="extras.css">
+  <script src="https://cdn.jsdelivr.net/npm/@twemoji/api@17.0.3/dist/twemoji.min.js" integrity="sha384-Y5xukbGJwykbHHkTbLJykYLcBPFxrwipTbEh0puxhkz9CZ90raTPGe2Ks4vCxsYU" crossorigin="anonymous" defer></script>
+  <script src="app.js" defer></script>
+  <script src="embeds.js" defer></script>
+  <script src="extras.js" defer></script>
+</head>
+<body>
+  <!-- 年越しの瞬間の演出(操作の邪魔はしない) -->
+  <div id="newyear-overlay" class="newyear-overlay hidden" role="status"></div>
+
+  <!-- ログイン / アカウント作成画面 -->
+  <div id="auth-screen" class="auth-container hidden">
+    <div class="logo-title"><img class="logo-icon" src="peerline.png" alt="">PeerLINE</div>
+    <p class="note">オフラインでも届くトーク＆グループチャット</p>
+    <form id="auth-form">
+      <input type="text" id="username-input" placeholder="ID (半角英数字3〜20文字 例: alice)" aria-label="ID" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" />
+      <input type="password" id="password-input" placeholder="パスワード (8文字以上)" autocomplete="current-password" maxlength="128" />
+      <div id="totp-field" class="hidden">
+        <input type="text" id="totp-input" placeholder="6桁のコード または バックアップコード" aria-label="2段階認証のコード" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="20" />
+        <p class="note">認証アプリもバックアップコードも使えない場合は、下の「パスワードを忘れた方」から再設定を申請してください。</p>
+      </div>
+      <div class="btn-group">
+        <button type="submit" id="login-btn">ログイン</button>
+        <button type="button" id="register-btn" class="secondary">新規登録</button>
+      </div>
+    </form>
+    <p id="auth-message" class="error"></p>
+    <button type="button" id="add-account-cancel" class="secondary hidden">アカウントの追加をやめる</button>
+    <div id="saved-accounts"></div>
+    <p class="page-links"><a href="/peerline/forgot/form">IDまたはパスワードを忘れた方</a></p>
+    <p class="note">ログインにはIDを使います。<strong>以前から使っている方は、これまでの名前がそのままIDです。</strong>表示される名前は、ログイン後に設定で変更できます（IDは変わりません）。</p>
+    <p class="note">管理者はトークの内容を閲覧できます。閲覧は、登録後に設定で拒否できます。アイコン・スタンプ・送信した画像は、不適切な内容がないか自動で確認するため、外部サービス（Groq）に送信されます。通話中の音声も、安全のため一定間隔で自動チェックされ、外部サービス（Groq）に送信されます。</p>
+  </div>
+
+  <!-- 音声プレーヤー(トークを移動しても再生を続ける) -->
+  <div id="audio-bar" class="audio-bar" role="region" aria-label="音声プレーヤー">
+    <div class="audio-main">
+      <div id="audio-title" class="audio-title"></div>
+      <audio id="audio-player" controls preload="metadata"></audio>
+    </div>
+    <button type="button" id="audio-close" class="audio-close" title="再生を終了" aria-label="再生を終了">×</button>
+  </div>
+
+  <!-- YouTube・Spotifyのプレーヤー(上の部分をつかんで動かせる) -->
+  <div id="embed-player" class="embed-player hidden" role="region" aria-label="プレーヤー">
+    <div id="embed-head" class="embed-head">
+      <div id="embed-title" class="page-title"></div>
+      <button type="button" id="embed-close" class="audio-close" title="再生を終了" aria-label="再生を終了">×</button>
+    </div>
+    <div id="embed-frame" class="embed-frame"></div>
+  </div>
+
+  <!-- 最小化したHTMLのファビコンを並べる場所 -->
+  <div id="page-dock" class="page-dock"></div>
+
+  <!-- メイン画面 -->
+  <div id="app" class="app-container hidden">
+    <nav class="nav-rail">
+      <div class="my-avatar-wrap" id="open-profile-modal-btn" title="設定">
+        <div class="my-avatar" id="my-avatar-icon">A</div>
+      </div>
+      <div class="nav-bottom">
+        <button id="install-pwa-btn" class="icon-btn hidden" title="PeerLINEをインストール">📲</button>
+        <button id="open-recovery-btn" class="icon-btn recovery-btn hidden" title="アカウント再設定の申請">🔑<span id="recovery-badge" class="unread-badge"></span></button>
+        <button id="open-callflag-btn" class="icon-btn recovery-btn hidden" title="通話の安全確認">🛡<span id="callflag-badge" class="unread-badge"></span></button>
+        <button type="button" id="account-nav-btn" class="icon-btn hidden" title="アカウントの切り替え" aria-label="アカウントの切り替え">🔁</button>
+        <a id="peervideo-btn" class="icon-btn peervideo-btn hidden" href="/peervideo/" target="_blank" rel="noopener" title="PeerVIDEO" aria-label="PeerVIDEOを開く"></a>
+        <button id="open-group-modal-btn" class="icon-btn" title="グループ作成">👥+</button>
+        <button id="logout-btn" class="icon-btn danger" title="ログアウト">🚪</button>
+      </div>
+    </nav>
+
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div>
+          <span class="sidebar-brand" role="img" aria-label="PeerLINE" title="PeerLINE">
+            <img class="brand-png" src="peerline.png" alt=""><img class="brand-svg" src="peerline.svg" alt="">
+          </span>
+          <strong id="current-user"></strong>
+          <span id="status-badge">接続中</span>
+        </div>
+        <div class="sidebar-actions">
+          <button id="enable-notify-btn" class="small-green notify-off" title="サイトを閉じている時も新着を通知">🔔 通知OFF</button>
+          <button id="open-group-modal-btn-sub" class="small-green">+ グループ</button>
+        </div>
+      </div>
+
+      <div class="countdown hidden"><span class="countdown-label"></span><strong class="countdown-time"></strong></div>
+
+      <div class="search-section">
+        <!-- パスワード欄と同じフォームだとブラウザに誤認されないよう、独立した検索フォームにする -->
+        <form id="friend-form" class="search-box" role="search" autocomplete="off">
+          <input type="search" id="friend-search" name="friend-search" placeholder="友だちIDを入力して追加..." aria-label="追加する友だちのID" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" maxlength="20" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+          <button type="submit" id="search-btn">追加</button>
+        </form>
+        <p id="search-result" class="note"></p>
+      </div>
+
+      <div class="contacts-section">
+        <ul id="room-list"></ul>
+      </div>
+    </aside>
+
+    <main class="chat-area">
+      <section id="egg-game" class="egg-game hidden" aria-label="ゲーム"></section>
+      <div id="drop-hint" class="drop-hint hidden">📎 ここにドロップして添付</div>
+      <div id="no-room-selected" class="empty-state">
+        <div class="countdown countdown-big hidden"><span class="countdown-label"></span><strong class="countdown-time"></strong></div>
+        <p>左のリストからトークを選択するか、<br>友だち追加・グループ作成から会話を始めましょう。</p>
+      </div>
+
+      <div id="active-room" class="room-container hidden">
+        <div class="room-header">
+          <button id="back-btn" class="back-btn" title="トーク一覧へ">‹</button>
+          <button type="button" id="room-info-btn" class="room-header-main">
+            <span class="avatar-wrap">
+              <span id="room-header-avatar" class="avatar-circle small-avatar"></span>
+              <span id="room-header-dot" class="presence-dot hidden"></span>
+            </span>
+            <span class="room-header-info">
+              <span class="room-title-row"><span id="room-title" class="room-title">トークルーム名</span><span id="room-count" class="room-count"></span></span>
+              <span id="room-subtitle" class="room-subtitle"></span>
+            </span>
+          </button>
+          <div id="dm-actions" class="group-actions hidden">
+            <button id="call-btn" class="header-btn" title="音声通話">📞 通話</button>
+            <button id="block-btn" class="header-btn danger-btn" title="このユーザーをブロック">ブロック</button>
+          </div>
+          <!-- スマホではグループの操作ボタンが隠れるので、通話ボタンだけ別にして常に表示する -->
+          <button id="group-call-btn" class="header-btn group-call-btn hidden" title="グループ通話">📞 通話</button>
+          <div id="group-actions" class="group-actions header-group-actions hidden">
+            <label class="group-icon-edit-btn" title="グループアイコンを変更">
+              🖼️ アイコン
+              <input type="file" id="group-icon-input" accept="image/*" />
+            </label>
+            <button id="add-member-btn" class="header-btn" title="メンバーを追加">＋メンバー</button>
+            <button id="leave-group-btn" class="header-btn danger-btn" title="グループから退出">退出</button>
+          </div>
+        </div>
+
+        <div class="countdown countdown-room hidden"><span class="countdown-label"></span><strong class="countdown-time"></strong></div>
+
+        <div id="message-history" class="message-history"></div>
+
+        <div id="compose-area" class="compose-area">
+          <div id="edit-bar" class="edit-bar hidden">
+            <span>✏️ メッセージを編集中</span>
+            <button type="button" id="edit-cancel">キャンセル</button>
+          </div>
+          <div id="reply-bar" class="edit-bar reply-bar hidden">
+            <span class="reply-bar-text"><span id="reply-name"></span><span id="reply-snippet"></span></span>
+            <button type="button" id="reply-cancel">キャンセル</button>
+          </div>
+          <div class="compose-top-tools">
+            <input type="text" id="mail-subject" placeholder="件名（任意）" autocomplete="off" maxlength="100" />
+            <span id="selected-file" class="file-badge hidden"><span id="selected-file-name"></span><button type="button" id="clear-file" title="添付を取り消す" aria-label="添付を取り消す">×</button></span>
+          </div>
+          <p id="image-check-note" class="note image-check-note hidden">画像は自動チェックのため、外部サービス（Groq）に送信されます。</p>
+          <div class="compose-input-row">
+            <div id="plus-wrap" class="plus-wrap">
+              <button type="button" id="plus-btn" class="plus-btn" title="ファイルの添付・スタンプ" aria-label="ファイルの添付・スタンプ" aria-haspopup="menu" aria-expanded="false"></button>
+              <div id="plus-menu" class="plus-menu hidden" role="menu">
+                <button type="button" id="plus-file" role="menuitem">📎 ファイルを添付</button>
+                <button type="button" id="plus-sticker" role="menuitem">😀 スタンプ</button>
+              </div>
+              <input type="file" id="file-input" class="hidden" tabindex="-1" aria-hidden="true" />
+            </div>
+            <textarea id="mail-body" rows="1" placeholder="メッセージを入力" maxlength="4000"></textarea>
+            <button id="send-btn" class="send-btn">送信</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="room-context-menu" class="room-context-menu hidden" role="menu">
+    <button id="room-pin-toggle" type="button" role="menuitem"></button>
+    <button id="room-notification-toggle" type="button" role="menuitem"></button>
+  </div>
+
+  <div id="message-context-menu" class="room-context-menu hidden" role="menu">
+    <div id="quick-reactions" class="quick-reactions"></div>
+    <button id="message-reply" type="button" role="menuitem">返信</button>
+    <button id="message-forward" type="button" role="menuitem">転送</button>
+    <button id="message-copy" type="button" role="menuitem">コピー</button>
+    <button id="message-edit" type="button" role="menuitem">編集</button>
+    <button id="message-delete" type="button" role="menuitem" class="menu-danger">削除</button>
+  </div>
+
+  <!-- 設定 -->
+  <div id="profile-modal" class="modal-overlay hidden">
+    <div id="settings-box" class="modal-box settings-box" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <nav class="settings-nav" aria-label="設定の項目">
+        <div class="settings-me">
+          <div id="settings-nav-avatar" class="avatar-circle"></div>
+          <div class="settings-me-text"><strong id="settings-name"></strong><small id="settings-id"></small></div>
+        </div>
+        <button type="button" data-panel="profile">プロフィール</button>
+        <button type="button" data-panel="appearance">表示とサウンド</button>
+        <button type="button" data-panel="security">パスワードと2段階認証</button>
+        <button type="button" data-panel="standing">アカウントのステータス</button>
+        <button type="button" data-panel="privacy">プライバシーとブロック</button>
+        <button type="button" data-panel="eugenol">Eugenol連携</button>
+        <button type="button" data-panel="star">スターメンバー</button>
+        <button type="button" data-panel="admin" id="admin-nav" class="hidden">管理者</button>
+        <div id="app-version" class="app-version"></div>
+      </nav>
+      <div class="settings-main">
+        <div class="settings-head">
+          <button type="button" id="settings-back" class="settings-icon-btn" title="項目の一覧へ戻る" aria-label="項目の一覧へ戻る">‹</button>
+          <h3 id="settings-title"></h3>
+        </div>
+        <div id="settings-scroll" class="settings-scroll">
+          <section class="settings-panel hidden" data-panel="appearance">
+            <h4>テーマ</h4>
+            <label>配色
+              <select id="appearance-theme">
+                <option value="system">端末の設定に合わせる</option>
+                <option value="light">ライト</option>
+                <option value="dark">ダーク</option>
+              </select>
+            </label>
+            <h4>季節のテーマ</h4>
+            <label>テーマ
+              <select id="appearance-season"></select>
+            </label>
+            <p class="note">期間中にPeerLINEを開くと、そのテーマは期間が終わってもいつでも選べるようになります。</p>
+            <h4>サウンド</h4>
+            <label class="set-row switch">
+              <span class="set-label">送信音<small>メッセージやスタンプを送ったときの音</small></span>
+              <input type="checkbox" id="sound-send" checked>
+            </label>
+            <label class="set-row switch">
+              <span class="set-label">受信音<small>新着メッセージなどを知らせる音</small></span>
+              <input type="checkbox" id="sound-receive" checked>
+            </label>
+          </section>
+
+          <section class="settings-panel" data-panel="profile">
+            <div id="account-settings-row" class="set-row hidden">
+              <div class="set-label">アカウントの切り替え<small>この端末に複数のアカウントを保存して、切り替えられます</small></div>
+              <button type="button" id="account-settings-btn" class="header-btn">開く</button>
+            </div>
+            <div class="set-row">
+              <div id="profile-preview-avatar" class="avatar-circle large-avatar"></div>
+              <div class="set-label">アイコン<small>選んだ画像は、自動チェックのため外部サービス（Groq）に送信されます</small></div>
+              <div class="set-actions">
+                <label class="upload-btn-label">画像を選択<input type="file" id="my-avatar-input" accept="image/*" /></label>
+                <button type="button" id="reset-avatar-btn" class="header-btn">初期アイコンに戻す</button>
+              </div>
+            </div>
+            <p id="avatar-message" class="note" role="status"></p>
+            <div class="set-row">
+              <div class="set-label">名前<small>20文字まで。空にするとIDが名前になります</small></div>
+              <form id="name-form" class="search-box" autocomplete="off">
+        <input type="text" id="name-input" name="display-name" aria-label="名前" autocomplete="off" spellcheck="false" maxlength="40" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+        <button type="submit" id="name-save">変更</button>
+      </form>
+            </div>
+            <p id="name-message" class="note" role="status"></p>
+            <div class="set-row">
+              <div class="set-label">ID<small>ログインに使います。変更できません</small></div>
+              <strong id="my-id" class="set-value"></strong>
+            </div>
+            <label id="xmas-badge-row" class="set-row switch hidden">
+              <img class="settings-badge" src="badge-xmas2026.svg" alt="">
+              <span class="set-label">クリスマス限定バッジ2026を非表示にする<small>オフにすると、友だちリストやプロフィールで名前の横に表示されます（トーク画面には出ません）</small></span>
+              <input type="checkbox" id="xmas-badge-hide" />
+            </label>
+            <p class="error setting-error" role="alert"></p>
+          </section>
+
+          <section class="settings-panel" data-panel="security">
+            <h4>パスワードを変更</h4>
+            <p class="note">変更すると、ほかの端末はログアウトされます。</p>
+            <form id="pw-form" class="set-form">
+              <input type="text" id="pw-username" class="hidden" autocomplete="username" readonly tabindex="-1" aria-hidden="true" />
+              <label for="pw-current">現在のパスワード</label>
+              <input type="password" id="pw-current" autocomplete="current-password" maxlength="128" />
+              <label for="pw-next">新しいパスワード（8文字以上）</label>
+              <input type="password" id="pw-next" autocomplete="new-password" maxlength="128" />
+              <button type="submit" id="change-pw-btn">パスワードを変更</button>
+            </form>
+            <p id="pw-message" class="note" role="status"></p>
+            <h4>2段階認証</h4>
+            <div id="twofa-body"></div>
+          </section>
+
+          <section class="settings-panel" data-panel="standing">
+            <div id="standing-hero" class="standing-hero" data-level="good">
+              <div id="standing-avatar" class="avatar-circle large-avatar standing-avatar"></div>
+              <div class="standing-main">
+                <h4 id="standing-headline" class="standing-headline"></h4>
+                <p id="standing-lead" class="standing-lead"></p>
+                <ol id="standing-track" class="standing-track" aria-label="アカウントのステータス"></ol>
+              </div>
+            </div>
+            <p id="standing-points" class="note standing-points"></p>
+            <p class="note">有効な警告のポイント合計でステータスが変わります（1ポイント〜: 制限 / 3ポイント〜: 大幅に制限 / 5ポイント〜: 危険な状態）。期限が来た警告は、自動で外れます。</p>
+            <div id="standing-restrictions"></div>
+            <h4>現在の措置</h4>
+            <ul id="standing-active" class="penalty-list"></ul>
+            <h4>過去の措置</h4>
+            <ul id="standing-history" class="penalty-list"></ul>
+          </section>
+
+          <section class="settings-panel" data-panel="privacy">
+            <label class="set-row switch">
+            <span class="set-label">参加者以外によるチャットの閲覧を拒否する<small>オフの間は、管理者があなたのトークの内容を閲覧できます。オンにすると、あなたの個人トークの全体と、グループでのあなたの発言が、過去の分も含めて見られなくなります</small></span>
+            <input type="checkbox" id="deny-view" />
+          </label>
+            <p class="error setting-error" role="alert"></p>
+            <p class="note">通話中の音声は、この設定にかかわらず、安全のため一定間隔で自動チェックされます（外部サービスGroqに送信）。問題がないと判断された音声は、すぐに破棄されます。問題があると判断された場合に限り、音声が運営チームに送信されます。</p>
+            <h4>ブロック中のユーザー</h4>
+            <ul id="block-list" class="block-list"></ul>
+            <form id="block-form" class="search-box" autocomplete="off">
+        <input type="search" id="block-input" name="block-search" placeholder="ブロックするユーザーID" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+        <button type="submit" id="block-add-btn" class="secondary">ブロック</button>
+      </form>
+            <p id="block-message" class="note" role="status"></p>
+          </section>
+
+          <section class="settings-panel" data-panel="eugenol">
+            <div class="set-row">
+              <img class="settings-logo" src="eugenol.png" alt="">
+              <p id="eugenol-status" class="set-label"></p>
+              <div class="set-actions">
+                <button type="button" id="eugenol-link">Eugenolと連携する</button>
+                <button type="button" id="eugenol-unlink" class="header-btn hidden">連携を解除</button>
+              </div>
+            </div>
+            <p id="eugenol-message" class="note" role="status"></p>
+            <label id="eugenol-badge-row" class="set-row switch hidden">
+            <span class="set-label">連携バッジを非表示にする<small>オフにすると、名前の横に表示され、全員に見えます</small></span>
+            <input type="checkbox" id="eugenol-hide" />
+          </label>
+            <p class="error setting-error" role="alert"></p>
+          </section>
+
+          <section class="settings-panel" data-panel="star">
+            <div class="set-row">
+              <div class="set-label"><strong id="star-status"></strong><small id="star-description" class="hidden"></small></div>
+            </div>
+          </section>
+
+          <section class="settings-panel" data-panel="admin">
+            <label class="set-row switch">
+            <span class="set-label">認証マークを自分にだけ表示する<small>オフにすると、全員に表示されます</small></span>
+            <input type="checkbox" id="badge-private" />
+          </label>
+            <p class="error setting-error" role="alert"></p>
+            <div class="set-row">
+              <div class="set-label">公式アカウントから送信<small>PeerLINE公式アカウントとして全員または選んだ人にメッセージを送り、既読を確認できます</small></div>
+              <button type="button" id="open-official-btn" class="header-btn">開く</button>
+            </div>
+            <label class="set-row switch">
+              <span class="set-label">公式アカウントのクリスマス限定バッジ2026を非表示にする<small>オフにすると、公式アカウントの名前の横にも表示されます</small></span>
+              <input type="checkbox" id="bot-xmas-badge-hide" />
+            </label>
+            <div class="set-row">
+              <div class="set-label">トークの閲覧<small>全ユーザーのトークを、実際の画面と同じ見た目で見られます</small></div>
+              <button type="button" id="open-viewer-btn" class="header-btn">開く</button>
+            </div>
+            <div class="set-row">
+              <div class="set-label">アカウント再設定の申請<small>ID・パスワードを忘れた人からの申請を確認します</small></div>
+              <button type="button" id="open-recovery-btn2" class="header-btn">開く</button>
+            </div>
+            <div class="set-row">
+              <div class="set-label">通話の安全確認<small>自動チェックで問題の可能性があると判断された通話の音声を確認し、ペナルティを加えられます</small></div>
+              <button type="button" id="open-callflag-btn2" class="header-btn">開く</button>
+            </div>
+            <div class="set-row call-hours-row">
+              <div class="set-label">通話できない時間帯<small>日本時間で、選んだ曜日のこの時間は通話の発信・参加ができません。通話中にその時刻になると終了します</small></div>
+              <div class="call-hours-form">
+                <label class="check-line"><input type="checkbox" id="call-hours-enabled" /> 制限する</label>
+                <div class="call-hours-times">
+                  <input type="time" id="call-hours-start" aria-label="開始" /> 〜 <input type="time" id="call-hours-end" aria-label="終了" />
+                </div>
+                <div id="call-hours-days" class="call-hours-days">
+                  <label><input type="checkbox" value="1" />月</label><label><input type="checkbox" value="2" />火</label><label><input type="checkbox" value="3" />水</label><label><input type="checkbox" value="4" />木</label><label><input type="checkbox" value="5" />金</label><label><input type="checkbox" value="6" />土</label><label><input type="checkbox" value="0" />日</label>
+                </div>
+                <button type="button" id="call-hours-save" class="header-btn">保存</button>
+                <p id="call-hours-error" class="note" role="status"></p>
+              </div>
+            </div>
+            <div class="set-row">
+              <div class="set-label">ペナルティ・アカウント停止<small>ルール違反への警告や、一時的・永久的なアカウント停止を行えます</small></div>
+              <button type="button" id="open-penalty-btn" class="header-btn">開く</button>
+            </div>
+            <h4>新しく登録した人と自動で友だちになる人</h4>
+            <ul id="admin-friends" class="block-list"></ul>
+            <form id="admin-friend-form" class="search-box" autocomplete="off">
+          <input type="search" id="admin-friend-input" name="admin-friend-input" placeholder="追加するユーザーID" aria-label="追加するユーザーID" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+          <button type="submit">追加</button>
+        </form>
+            <h4>スターメンバー</h4>
+            <p class="note">付与された人は、50MBまでのファイル（画像は100MBまで）を送れます。本人への通知や、名前の横のバッジはありません。</p>
+            <ul id="admin-stars" class="block-list"></ul>
+            <form id="admin-star-form" class="search-box" autocomplete="off">
+          <input type="search" id="admin-star-input" name="admin-star-input" placeholder="付与するユーザーID" aria-label="スターメンバーを付与するユーザーID" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+          <button type="submit">追加</button>
+        </form>
+            <h4>新しく登録した人が自動で参加するグループ</h4>
+            <p class="note">自分が参加しているグループから選べます。</p>
+            <div id="admin-groups"></div>
+            <h4>管理者</h4>
+            <ul id="admin-admins" class="block-list"></ul>
+            <form id="admin-admin-form" class="search-box hidden" autocomplete="off">
+          <input type="search" id="admin-admin-input" name="admin-admin-input" placeholder="管理者にするユーザーID" aria-label="管理者にするユーザーID" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+          <button type="submit">追加</button>
+        </form>
+            <p id="admin-error" class="error" role="alert"></p>
+          </section>
+        </div>
+      </div>
+      <button type="button" id="close-profile-modal-btn" class="settings-icon-btn settings-close" title="閉じる" aria-label="設定を閉じる">×</button>
+    </div>
+  </div>
+
+  <!-- グループ作成モーダル -->
+  <div id="group-modal" class="modal-overlay hidden">
+    <div class="modal-box">
+      <h3>新しいグループを作成</h3>
+      <input type="text" id="group-name-input" placeholder="グループ名 (例: 開発チーム)" maxlength="30" />
+      <p class="note">招待するメンバーを選択（友だちから選択、またはIDを直接入力）：</p>
+      <div id="group-member-checkboxes" class="member-checklist"></div>
+      <input type="text" id="group-extra-members" placeholder="直接IDを追加 (カンマ区切り 例: bob, charlie)" autocapitalize="none" />
+      <p id="group-error" class="error"></p>
+      <div class="btn-group mt-15">
+        <button id="create-group-confirm-btn">作成して開始</button>
+        <button id="close-group-modal-btn" class="secondary">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 管理者用のトーク閲覧モーダル -->
+  <div id="viewer-modal" class="modal-overlay hidden">
+    <div id="viewer-box" class="modal-box modal-column viewer-box" role="dialog" aria-modal="true" aria-labelledby="viewer-title">
+      <div class="viewer-head">
+        <button type="button" id="viewer-back" class="viewer-back hidden" title="一覧へ戻る">‹</button>
+        <div id="viewer-avatar" class="avatar-circle small-avatar hidden"></div>
+        <h3 id="viewer-title"></h3>
+        <label id="viewer-side" class="viewer-side hidden">右側に表示
+          <select id="viewer-side-select"></select>
+        </label>
+      </div>
+      <p id="viewer-note" class="note"></p>
+      <input type="search" id="viewer-search" name="viewer-search" placeholder="グループ名・名前・IDで検索" aria-label="グループ名・名前・IDで検索" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="30" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+      <div id="viewer-list" class="viewer-list"></div>
+      <p id="viewer-error" class="error" role="alert"></p>
+      <div class="viewer-foot">
+        <span id="viewer-readonly" class="hidden">閲覧専用</span>
+        <button type="button" id="viewer-close" class="secondary">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 動画の再生 -->
+  <div id="video-modal" class="modal-overlay hidden">
+    <div class="modal-box video-box" role="dialog" aria-modal="true" aria-labelledby="video-title">
+      <h3 id="video-title"></h3>
+      <video id="video-player" controls playsinline></video>
+      <p id="video-error" class="error" role="alert"></p>
+      <div class="btn-group">
+        <a id="video-download" class="video-download">ダウンロード</a>
+        <button type="button" id="video-close" class="secondary">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="privacy-modal" class="modal-overlay hidden">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
+      <h3 id="privacy-title">お知らせ</h3>
+      <p class="privacy-text">管理者がトークを閲覧できるようになりました。設定で拒否できます。</p>
+      <div class="btn-group">
+        <button type="button" id="privacy-ok">OK</button>
+        <button type="button" id="privacy-settings" class="secondary">設定を開く</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 公式アカウントからの送信(管理者用) -->
+  <div id="official-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column recovery-box" role="dialog" aria-modal="true" aria-labelledby="official-title">
+      <div class="viewer-head">
+        <button type="button" id="official-back" class="viewer-back hidden" title="戻る">‹</button>
+        <h3 id="official-title"></h3>
+      </div>
+      <div class="admin-body">
+        <div id="official-compose">
+          <div class="official-audience">
+            <label class="check-line"><input type="radio" name="official-audience" value="all" checked> 全員</label>
+            <label class="check-line"><input type="radio" name="official-audience" value="users"> 選んだ人</label>
+          </div>
+          <div id="official-picker" class="hidden">
+            <input type="search" id="official-search" name="official-search" placeholder="名前・IDで検索" aria-label="名前・IDで検索" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="30" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+            <div id="official-users" class="member-checklist"></div>
+          </div>
+          <input type="text" id="official-subject" placeholder="件名（任意）" autocomplete="off" maxlength="100" />
+          <textarea id="official-body" rows="4" placeholder="メッセージを入力" maxlength="4000"></textarea>
+          <label class="official-file">画像・動画・ファイル <input type="file" id="official-file" /></label>
+          <button type="button" id="official-send" class="wide"></button>
+          <p id="official-status" class="note" role="status"></p>
+          <h4>送信履歴</h4>
+          <div id="official-history"></div>
+        </div>
+        <div id="official-detail" class="hidden"></div>
+      </div>
+      <p id="official-error" class="error" role="alert"></p>
+      <button type="button" id="official-close" class="secondary">閉じる</button>
+    </div>
+  </div>
+
+  <!-- アカウント再設定の申請(管理者用) -->
+  <div id="recovery-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column recovery-box" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
+      <div class="viewer-head">
+        <button type="button" id="recovery-back" class="viewer-back hidden" title="一覧へ戻る">‹</button>
+        <h3 id="recovery-title"></h3>
+      </div>
+      <div id="recovery-body" class="admin-body"></div>
+      <p id="recovery-error" class="error" role="alert"></p>
+      <button type="button" id="recovery-close" class="secondary">閉じる</button>
+    </div>
+  </div>
+
+  <!-- 通話の安全確認(管理者用) -->
+  <div id="callflag-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column penalty-box" role="dialog" aria-modal="true" aria-labelledby="callflag-title">
+      <div class="viewer-head">
+        <h3 id="callflag-title">通話の安全確認</h3>
+      </div>
+      <p class="note">自動チェックで問題の可能性があると判断された通話の音声です。問題がなければ「問題なし」で破棄し、違反があればペナルティを加えてください。30日たつと自動で削除されます。</p>
+      <div id="callflag-body" class="admin-body"></div>
+      <p id="callflag-error" class="error" role="alert"></p>
+      <button type="button" id="callflag-close" class="secondary">閉じる</button>
+    </div>
+  </div>
+
+  <!-- ペナルティ・アカウント停止(管理者用) -->
+  <div id="penalty-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column penalty-box" role="dialog" aria-modal="true" aria-labelledby="penalty-title">
+      <div class="viewer-head">
+        <button type="button" id="penalty-back" class="viewer-back hidden" title="一覧へ戻る">‹</button>
+        <h3 id="penalty-title"></h3>
+      </div>
+      <div id="penalty-body" class="admin-body"></div>
+      <p id="penalty-error" class="error" role="alert"></p>
+      <button type="button" id="penalty-close" class="secondary">閉じる</button>
+    </div>
+  </div>
+
+  <!-- アカウントに警告が行われたことを知らせる -->
+  <div id="standing-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column" role="alertdialog" aria-modal="true" aria-labelledby="standing-modal-title" aria-describedby="standing-modal-text">
+      <h3 id="standing-modal-title">アカウントへの措置のお知らせ</h3>
+      <p id="standing-modal-text" class="privacy-text"></p>
+      <ul id="standing-modal-list" class="penalty-list standing-modal-list"></ul>
+      <div class="btn-group">
+        <button type="button" id="standing-modal-ok">確認しました</button>
+        <button type="button" id="standing-modal-open" class="secondary">ステータスを見る</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自分のアカウントの再設定が承認されたことを知らせる -->
+  <div id="takeover-modal" class="modal-overlay hidden">
+    <div class="modal-box" role="alertdialog" aria-modal="true" aria-labelledby="takeover-title" aria-describedby="takeover-text">
+      <h3 id="takeover-title">アカウントの再設定が承認されました</h3>
+      <p id="takeover-text" class="privacy-text">あなたのアカウントについて、IDまたはパスワードの再設定が申請され、管理者が承認しました。<strong>心当たりがなければ、すぐに取り消してください。</strong>そのままにすると、申請した人がログインできるようになります。</p>
+      <p id="takeover-error" class="error" role="alert"></p>
+      <div class="btn-group">
+        <button type="button" id="takeover-cancel">取り消す</button>
+        <button type="button" id="takeover-ok" class="secondary">自分で申請した</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通話。応答するまでは大きく、つながったあとは上に小さく表示する -->
+  <div id="call-modal" class="modal-overlay call-overlay hidden">
+    <div class="modal-box call-box" role="alertdialog" aria-modal="false" aria-labelledby="call-name" aria-describedby="call-status">
+      <div id="call-avatar" class="avatar-circle large-avatar"></div>
+      <div class="call-info">
+        <h3 id="call-name"></h3>
+        <p id="call-status" class="call-status" role="status"></p>
+        <ul id="call-members" class="call-members hidden"></ul>
+        <p class="note call-safety">🛡 安全のため、通話中の音声は一定間隔で自動チェックされます</p>
+        <p id="call-error" class="error" role="alert"></p>
+      </div>
+      <div class="call-actions">
+        <button type="button" id="call-mute" class="call-btn secondary" aria-pressed="false" title="マイクのミュート">🎤</button>
+        <button type="button" id="call-speaker" class="call-btn secondary" aria-pressed="false" title="スピーカーをミュート">🔊</button>
+        <button type="button" id="call-members-btn" class="call-btn secondary hidden" title="参加者を表示">👥</button>
+        <button type="button" id="call-accept" class="call-btn">応答</button>
+        <button type="button" id="call-end" class="call-btn danger">切る</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- マイクが許可されていないとき、その場で案内する -->
+  <div id="call-mic-modal" class="modal-overlay call-overlay call-mic-overlay hidden">
+    <div class="modal-box call-mic-box" role="alertdialog" aria-modal="true" aria-labelledby="call-mic-title">
+      <h3 id="call-mic-title">🎤 マイクが許可されていません</h3>
+      <p>通話にはマイクが必要です。ブラウザの設定でこのサイトのマイクを「許可」にしてください。</p>
+      <p id="call-mic-granted" class="error hidden">ブラウザでは「許可」になっていますが、マイクを使えませんでした。次を確認してください:<br>・Windows: 設定 → プライバシーとセキュリティ → マイク で「デスクトップ アプリがマイクにアクセスできるようにする」をオンにする(Macはシステム設定 → プライバシーとセキュリティ → マイク)<br>・他のアプリ(Discordや会議アプリなど)がマイクを独占していないか<br>・ブラウザのマイク設定で、使うマイクが選ばれているか</p>
+      <ul id="call-mic-steps" class="call-mic-steps">
+        <li>パソコン: アドレスバー左の 🔒(サイト情報)を開き、「マイク」を「許可」にする</li>
+        <li>Android: アドレスバー左の 🔒 → 権限 → マイクを許可</li>
+        <li>iPhone・iPad: アドレスバー左の「ぁあ」→ Webサイトの設定 → マイクを「許可」</li>
+      </ul>
+      <p>変更すると自動で進みます。進まないときは「もう一度確認」を押してください。</p>
+      <p id="call-mic-again" class="error hidden" role="alert">まだマイクを使えません。</p>
+      <p id="call-mic-detail" class="note call-mic-detail"></p>
+      <div class="call-actions">
+        <button type="button" id="call-mic-cancel" class="call-btn secondary small-text">やめる</button>
+        <button type="button" id="call-mic-retry" class="call-btn">もう一度確認</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通話モードのルール(はじめて通話するときに表示) -->
+  <div id="call-rules-modal" class="modal-overlay call-overlay hidden">
+    <div class="modal-box modal-column call-rules-box" role="dialog" aria-modal="true" aria-labelledby="call-rules-title">
+      <h3 id="call-rules-title">通話モードであなたが守るべきもの</h3>
+      <ul class="call-rules">
+        <li>通話相手はAIでもBotでも自動化されたタスクでもなく、実際に生きている人間であることを理解してください</li>
+        <li>常に相手に敬意を払い、どれだけ親しい仲であっても初心を忘れないでください</li>
+        <li>安全のために、一定期間でAIに通話内容が送信されます。基本は安全を確認するために一時的に保存してすぐに破棄しますが、会話内容に不適切または危険だとAIが判断した際に、運営チームに音声データが送信されます</li>
+        <li>相手が通話に応じてから会話が始まります。あなたが応ずるのを待っている時、拒否された時にAIに会話内容が送信されることはありません。</li>
+        <li>ルールを守れない場合、アカウントスコアの低下、一時的または永久的にアカウントが停止されることがあります。</li>
+      </ul>
+      <div class="btn-group">
+        <button type="button" id="call-rules-agree">同意して通話する</button>
+        <button type="button" id="call-rules-cancel" class="secondary">やめる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- グループ情報(メンバー一覧)モーダル -->
+  <div id="members-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column" role="dialog" aria-modal="true" aria-labelledby="members-title">
+      <h3 id="members-title"></h3>
+      <div class="group-info-actions">
+        <button type="button" id="members-add-btn">＋ メンバーを追加</button>
+        <label for="group-icon-input" class="header-btn">🖼️ アイコン</label>
+        <button type="button" id="members-leave-btn" class="header-btn danger-btn">退出</button>
+      </div>
+      <ul id="members-list" class="user-list"></ul>
+      <button type="button" id="members-close-btn" class="secondary">閉じる</button>
+    </div>
+  </div>
+
+  <!-- メンバー追加モーダル -->
+  <div id="add-member-modal" class="modal-overlay hidden">
+    <form id="add-member-form" class="modal-box modal-column" role="dialog" aria-modal="true" aria-labelledby="add-member-title" autocomplete="off">
+      <h3 id="add-member-title">メンバーを追加</h3>
+      <div id="add-member-chips" class="member-chips"></div>
+      <input type="search" id="add-member-search" name="member-search" placeholder="友だちを検索、またはIDを入力" aria-label="友だちを検索、またはIDを入力" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+      <ul id="add-member-list" class="user-list"></ul>
+      <p id="add-member-error" class="error" role="alert"></p>
+      <div class="btn-group">
+        <button type="submit" id="add-member-submit">追加</button>
+        <button type="button" id="add-member-cancel" class="secondary">キャンセル</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- 既読した人の一覧モーダル -->
+  <div id="readers-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column" role="dialog" aria-modal="true" aria-labelledby="readers-title">
+      <h3 id="readers-title"></h3>
+      <p id="readers-message" class="note readers-message"></p>
+      <ul id="readers-list" class="user-list"></ul>
+      <button type="button" id="readers-close-btn" class="secondary">閉じる</button>
+    </div>
+  </div>
+
+  <!-- メッセージの転送先を選ぶモーダル -->
+  <div id="forward-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column" role="dialog" aria-modal="true" aria-labelledby="forward-title">
+      <h3 id="forward-title">転送先を選択</h3>
+      <p id="forward-preview" class="note readers-message"></p>
+      <input type="search" id="forward-search" name="forward-search" placeholder="トークを検索" aria-label="トークを検索" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="30" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+      <ul id="forward-list" class="user-list"></ul>
+      <p id="forward-error" class="error" role="alert"></p>
+      <div class="btn-group">
+        <button type="button" id="forward-send" disabled>送信</button>
+        <button type="button" id="forward-close" class="secondary">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- リアクションの絵文字を選ぶモーダル -->
+  <div id="emoji-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column" role="dialog" aria-modal="true" aria-labelledby="emoji-title">
+      <h3 id="emoji-title">リアクションを選択</h3>
+      <div id="emoji-list" class="emoji-list"></div>
+      <button type="button" id="emoji-close-btn" class="secondary">閉じる</button>
+    </div>
+  </div>
+
+  <!-- スタンプモーダル -->
+  <div id="sticker-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column" role="dialog" aria-modal="true" aria-labelledby="sticker-title">
+      <h3 id="sticker-title">スタンプ</h3>
+      <div id="sticker-browse" class="sticker-panel">
+        <div id="sticker-grid" class="sticker-grid"></div>
+        <p id="sticker-message" class="note" role="status"></p>
+        <div class="btn-group">
+          <button type="button" id="sticker-add">＋ 登録</button>
+          <button type="button" id="sticker-manage" class="header-btn" aria-pressed="false">削除する</button>
+          <button type="button" id="sticker-close" class="secondary">閉じる</button>
+        </div>
+        <input type="file" id="sticker-input" class="hidden" accept="image/*" tabindex="-1" aria-hidden="true" />
+      </div>
+      <div id="sticker-confirm" class="sticker-panel hidden">
+        <div class="sticker-preview"><img id="sticker-preview" alt="登録するスタンプ"></div>
+        <p class="note">登録すると、<strong>PeerLINEの全員</strong>がこのスタンプを使えるようになります。画像は、不適切な内容がないか自動で確認するため、外部サービス（Groq）に送信されます。</p>
+        <p id="sticker-error" class="error" role="alert"></p>
+        <div class="btn-group">
+          <button type="button" id="sticker-upload">登録する</button>
+          <button type="button" id="sticker-cancel" class="secondary">やめる</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ユーザー情報モーダル -->
+  <div id="user-modal" class="modal-overlay hidden">
+    <div class="modal-box center" role="dialog" aria-modal="true" aria-labelledby="user-modal-name">
+      <span class="avatar-wrap user-modal-avatar">
+        <span id="user-modal-avatar" class="avatar-circle large-avatar"></span>
+        <span id="user-modal-dot" class="presence-dot large"></span>
+      </span>
+      <h3 id="user-modal-name"></h3>
+      <p id="user-modal-id" class="note"></p>
+      <p id="user-modal-status" class="user-modal-status"></p>
+      <p id="user-modal-lastseen" class="note"></p>
+      <p id="user-modal-error" class="error" role="alert"></p>
+      <div class="btn-group mt-15">
+        <button type="button" id="user-modal-talk">トークする</button>
+        <button type="button" id="user-modal-block" class="header-btn danger-btn">ブロック</button>
+        <button type="button" id="user-modal-penalty" class="header-btn danger-btn hidden">ペナルティ</button>
+        <button type="button" id="user-modal-close" class="secondary">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- アカウントの切り替え(PWAだけ) -->
+  <div id="account-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column" role="dialog" aria-modal="true" aria-labelledby="account-title">
+      <h3 id="account-title">アカウントの切り替え</h3>
+      <ul id="account-list" class="user-list"></ul>
+      <p class="note">通知が届くのは、使用中のアカウントだけです。</p>
+      <p id="account-error" class="error" role="alert"></p>
+      <div class="btn-group">
+        <button type="button" id="account-add">アカウントを追加</button>
+        <button type="button" id="account-close" class="secondary">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2段階認証を有効にする前の警告 -->
+  <div id="twofa-warning-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column" role="alertdialog" aria-modal="true" aria-labelledby="twofa-warning-title">
+      <h3 id="twofa-warning-title">⚠️ 設定する前に確認してください</h3>
+      <ul class="call-rules">
+        <li>今後のログインには、パスワードに加えてコードが必要になります。</li>
+        <li><strong>認証アプリとバックアップコードの両方を失うと、ログインできなくなります。</strong></li>
+        <li>その場合は運営への再設定の申請が必要です。本人と確認できなければ、アカウントは戻りません。</li>
+        <li>設定の直後にバックアップコードが表示されます。認証アプリとは別の安全な場所に保存してください。</li>
+        <li>2つ以上の認証アプリ（別の端末）を登録しておくと安心です。</li>
+        <li>有効にすると、ほかの端末はログアウトされます。</li>
+      </ul>
+      <label class="setting-row"><input type="checkbox" id="twofa-agree" /><span>内容を理解しました</span></label>
+      <div class="btn-group">
+        <button type="button" id="twofa-warning-ok" disabled>設定に進む</button>
+        <button type="button" id="twofa-warning-cancel" class="secondary">やめる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- バックアップコード -->
+  <div id="backup-modal" class="modal-overlay hidden">
+    <div class="modal-box modal-column" role="alertdialog" aria-modal="true" aria-labelledby="backup-title">
+      <h3 id="backup-title">バックアップコード</h3>
+      <p class="privacy-text">認証アプリが使えないときのログインに使います。1つにつき1回だけ使えます。<strong>この画面を閉じると、二度と表示できません。</strong></p>
+      <pre id="backup-codes" class="backup-codes"></pre>
+      <div class="btn-group">
+        <button type="button" id="backup-copy" class="header-btn">コピー</button>
+        <button type="button" id="backup-download" class="header-btn">ファイルに保存</button>
+      </div>
+      <p id="backup-message" class="note" role="status"></p>
+      <label class="setting-row"><input type="checkbox" id="backup-saved" /><span>安全な場所に保存しました</span></label>
+      <button type="button" id="backup-close" disabled>閉じる</button>
+    </div>
+  </div>
+</body>
+</html>

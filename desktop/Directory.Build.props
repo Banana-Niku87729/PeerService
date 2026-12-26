@@ -1,0 +1,21 @@
+<Project>
+  <!-- 番号はリポジトリの package.json とは別。Windows版のアプリ本体を変えたときだけ上げる -->
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>12</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationIcon>$(MSBuildThisFileDirectory)PeerLINE\PeerLINE.ico</ApplicationIcon>
+    <Company>rec877</Company>
+    <Product>PeerLINE</Product>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>ja</SatelliteResourceLanguages>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

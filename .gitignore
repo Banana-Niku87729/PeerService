@@ -1,0 +1,14 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env
+/dist/
+/public/app/
+/public/funwari-round.otf
+/desktop/**/bin/
+/desktop/**/obj/
+/desktop/Setup/payload.zip
+*.jks
+keystore.properties
+local.properties
+.peerline-export

@@ -1,0 +1,39 @@
+name = "peervideo"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+routes = [
+  { pattern = "rec877.com/peervideo*", zone_name = "rec877.com" },
+]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[vars]
+# 動画の保存に使う上限(GB)。超えると新しい投稿を受け付けない。
+# R2の無料枠10GBはPeerLINEの添付ファイル(peerline-files)と共有なので、その分の余裕を残して8にしている
+MAX_STORAGE_GB = "8"
+
+# PeerVIDEOのデータ(プロフィール・いいね・クレジットなど)
+[[durable_objects.bindings]]
+name = "VIDEO_HUB"
+class_name = "VideoHub"
+
+# PeerLINE本体。ログインの確認だけに使う(先にPeerLINEをデプロイしておくこと)
+[[durable_objects.bindings]]
+name = "PEERLINE"
+class_name = "ChatHub"
+script_name = "peerline"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VideoHub"]
+
+# 動画の実体 (事前に: npx wrangler r2 bucket create peervideo-files)
+[[r2_buckets]]
+binding = "VIDEOS"
+bucket_name = "peervideo-files"
+
+[observability]
+enabled = true

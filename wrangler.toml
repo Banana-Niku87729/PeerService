@@ -1,0 +1,41 @@
+name = "peerline"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+# 同じドメイン内の別のWorker(eugenol.rec877.com)と通信するために必要
+compatibility_flags = ["global_fetch_strictly_public"]
+routes = [
+  { pattern = "rec877.com/peerapi*", zone_name = "rec877.com" },
+  { pattern = "rec877.com/peerline*", zone_name = "rec877.com" },
+]
+
+# 静的ファイル(public/)を配信。独自ドメインのAPIとサイトパスはWorkerを通す
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/peerapi*", "/peerline*"]
+
+[vars]
+# 管理者のユーザー名(カンマ区切りで複数可)。先にアプリで登録を済ませたアカウントを指定してください
+ADMIN_USERS = ""
+VAPID_PUBLIC_KEY = "BJiZEEy-L6CgxcJ6OCTXh4sdrPnD-OoqI-9ICAKsaWfHRqYGAVTFxeXPnEfLRNQr160-lAE1es0QhMO0KmRvyoc"
+
+# 全データ(ユーザー/メッセージ/ファイル)は Durable Object の SQLite に保存
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "ChatHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatHub"]
+
+# 添付ファイルの実体 (事前に: npx wrangler r2 bucket create peerline-files)
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "peerline-files"
+
+# 設定画面に出す、デプロイした日時
+[version_metadata]
+binding = "CF_VERSION"
+
+[observability]
+enabled = true
