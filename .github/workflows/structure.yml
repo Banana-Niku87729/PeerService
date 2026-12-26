@@ -1,0 +1,31 @@
+# main が変わるたびに、AIに見せるための STRUCTURE.md を作り直す
+name: STRUCTURE.md を更新
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: structure
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - run: node .github/scripts/structure.mjs
+      - name: 変わっていればコミット
+        run: |
+          git add STRUCTURE.md
+          if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "STRUCTURE.md を自動更新"
+          git push origin HEAD:main
