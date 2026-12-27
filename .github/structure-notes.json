@@ -1,6 +1,7 @@
 {
   "src/index.js": "Workerの入口。URLを見て、APIをhub.jsへ渡し、画面のファイルを配信する",
   "src/hub.js": "PeerLINEのサーバー本体。認証・トーク・メッセージ・ファイル・通知・通話・管理者機能とデータベース",
+  "src/cards.js": "広場のカードゲーム「カラーカード」のルール(通信と持ち時間はsrc/hub.jsの「カラーカード」)",
   "src/links.js": "リンクのプレビュー(OGP)と、送られたHTMLを安全に開くための処理",
   "public/index.html": "PeerLINEのWeb版の画面(HTML)。設定画面や各ダイアログもここ",
   "public/app.js": "PeerLINEのWeb版の動作。画面の処理のほとんど",

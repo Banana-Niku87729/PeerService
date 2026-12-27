@@ -30,7 +30,55 @@
     </form>
   </section>
 
+  <button type="button" id="shop-btn" hidden>🎮 ミニゲームの店に入る<kbd>E</kbd></button>
+  <button type="button" id="jump-btn">ジャンプ</button>
   <div id="stick" aria-hidden="true"><div id="knob"></div></div>
+
+  <!-- ミニゲームの店(カラーカード) -->
+  <section id="shop" role="dialog" aria-modal="true" aria-labelledby="shop-title" hidden>
+    <h2 id="shop-title">カラーカード</h2>
+    <p id="game-error" role="alert"></p>
+    <div id="lobby">
+      <p id="lobby-text"></p>
+      <ul id="lobby-list"></ul>
+      <div class="buttons">
+        <button type="button" id="start-btn" class="main">ゲームを始める</button>
+        <button type="button" id="join-btn" class="main">参加する</button>
+        <button type="button" id="unseat-btn">参加をやめる</button>
+        <button type="button" id="exit-btn">店を出る</button>
+      </div>
+      <details>
+        <summary>遊び方</summary>
+        <ul>
+          <li>場のカードと同じ色か、同じ数字・記号のカードを出します。先に手札をなくした人の勝ちです。</li>
+          <li>出せないときは山札から1枚引いて、次の人の番になります。</li>
+          <li>「とばす」は次の人をとばし、「逆回り」は順番を逆にします(2人のときは、もう一度自分の番)。</li>
+          <li>「+2」「+4」を出された人は、その枚数を引きます。+2には+2、+4には+4を重ねて、次の人に回せます。</li>
+          <li>黒いカードはいつでも出せて、次の色を選べます。</li>
+          <li>持ち時間は30秒です。過ぎると自動で引き、2回続くとゲームから外れます。</li>
+        </ul>
+      </details>
+    </div>
+    <div id="table" hidden>
+      <ol id="players"></ol>
+      <div id="field">
+        <div id="top-card"></div>
+        <button type="button" id="draw-btn">山札から引く</button>
+      </div>
+      <p id="last-text"></p>
+      <p id="turn-text" role="status"></p>
+      <div id="colors" hidden>
+        <span>次の色:</span>
+        <button type="button" data-color="red" class="card red">赤</button>
+        <button type="button" data-color="blue" class="card blue">青</button>
+        <button type="button" data-color="green" class="card green">緑</button>
+        <button type="button" data-color="yellow" class="card yellow">黄</button>
+        <button type="button" id="color-cancel">やめる</button>
+      </div>
+      <div id="hand" aria-label="手札"></div>
+      <button type="button" id="quit-btn">ゲームをやめる</button>
+    </div>
+  </section>
 
   <div id="notice" role="status">
     <p id="notice-text">広場に接続しています...</p>

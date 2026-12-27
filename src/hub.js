@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import pkg from "../package.json";
+import { CARD_MAX, CARD_MIN, drawCards, gameView, newGame, playCard, removePlayer, turnPlayer } from "./cards.js";
 import { PAGE_CSP, PAGE_HEAD, fetchImage, fetchPreview, preparePage, safeUrl } from "./links.js";
 
 // ===== 設定 =====
@@ -35,6 +36,9 @@ const PLAZA_TICK_MS = 200; // 動きをまとめて配る間隔
 const PLAZA_CHAT_MAX = 100; // チャット1回の文字数
 const PLAZA_CHAT_LIMIT = [5, 10_000]; // 10秒に5回まで
 const PLAZA_STALE_MS = 150_000; // これだけ応答がない接続は、いないものとして外す
+const CARD_TURN_MS = 30_000; // カードゲームの1回の持ち時間。過ぎたら自動で引く
+const CARD_AWAY_MS = 8_000; // 接続が切れている人の持ち時間
+const CARD_MISSES = 2; // 続けてこの回数だけ時間切れになったら、ゲームから外す
 const MAX_FORWARD_TARGETS = 10; // 一度に転送できるトークの数
 const MAX_QUOTE = 200; // 返信に引用として付ける文字数
 const MAX_STICKER_FILE = 1.5 * 1024 * 1024;
@@ -1549,7 +1553,9 @@ export class ChatHub extends DurableObject {
     const pair = new WebSocketPair();
     const response = new Response(null, { status: 101, webSocket: pair[0] });
     // 電波が切れたままの接続と、同じ人の古い画面を外す
+    let seat = null;
     for (const { ws, p } of this.plazaPeople()) {
+      if (p.u === username) seat = p.seat;
       const seen = Math.max(p.at, this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() || 0);
       if (p.u === username) this.plazaRemove(ws, 4009, "opened elsewhere");
       else if (now - seen > PLAZA_STALE_MS) this.plazaRemove(ws, 4000, "stale");
@@ -1572,7 +1578,7 @@ export class ChatHub extends DurableObject {
       r: round(angle),
     };
     this.ctx.acceptWebSocket(pair[1], [PLAZA_TAG]);
-    pair[1].serializeAttachment({ ...person, at: now, session: me.tokenHash });
+    pair[1].serializeAttachment({ ...person, at: now, session: me.tokenHash, seat, shop: !!seat });
     this.plazaBlocks = null;
     this.plazaSend(pair[1], {
       t: "welcome",
@@ -1580,6 +1586,7 @@ export class ChatHub extends DurableObject {
       people: others.filter(({ p }) => !this.plazaHidden(username, p.u)).map(({ p }) => this.plazaView(p)),
     });
     this.plazaCast(username, { t: "join", person });
+    if (seat || this.cardPlayer(username)) this.cardChanged(); // ゲームの途中なら、続きから
     return response;
   }
 
@@ -1611,6 +1618,12 @@ export class ChatHub extends DurableObject {
       this.plazaMoved ??= new Set();
       this.plazaMoved.add(p.u);
       this.plazaTimer ??= setTimeout(() => this.plazaFlush(), PLAZA_TICK_MS);
+    } else if (d?.t === "jump") {
+      this.plazaJumped ??= new Set();
+      this.plazaJumped.add(p.u);
+      this.plazaTimer ??= setTimeout(() => this.plazaFlush(), PLAZA_TICK_MS);
+    } else if (d?.t === "game") {
+      this.cardMessage(ws, p, d);
     } else if (d?.t === "chat") {
       const text = typeof d.text === "string" ? d.text.replace(/\s+/g, " ").trim() : "";
       if (!text) return;
@@ -1633,12 +1646,14 @@ export class ChatHub extends DurableObject {
   plazaFlush() {
     this.plazaTimer = null;
     const moved = this.plazaMoved || new Set();
-    this.plazaMoved = null;
+    const jumped = [...(this.plazaJumped || [])];
+    this.plazaMoved = this.plazaJumped = null;
     const people = this.plazaPeople();
     const moves = people.filter(({ p }) => moved.has(p.u)).map(({ p }) => [p.u, p.x, p.z, p.r]);
     for (const { ws, p } of people) {
       const m = moves.filter(([u]) => u !== p.u && !this.plazaHidden(p.u, u));
-      if (m.length) this.plazaSend(ws, { t: "move", m });
+      const j = jumped.filter((u) => u !== p.u && !this.plazaHidden(p.u, u));
+      if (m.length || j.length) this.plazaSend(ws, { t: "move", m, j: j.length ? j : undefined });
     }
   }
 
@@ -1654,10 +1669,111 @@ export class ChatHub extends DurableObject {
       } catch {}
     }
     this.plazaCast(p.u, { t: "leave", u: p.u });
+    // 電波が切れただけなら、ゲームには戻ってこられる。停止・ログアウトなどは、その場で外す
+    const player = this.cardPlayer(p.u);
+    if (player && [4001, 4003, 4029].includes(code)) removePlayer(this.cardGame, p.u);
+    if (player || p.seat) this.cardChanged();
   }
 
   plazaKick(username, code, reason) {
     for (const { ws, p } of this.plazaPeople()) if (p.u === username) this.plazaRemove(ws, code, reason);
+  }
+
+  // ----- カラーカード(広場のミニゲームの店) -----
+  // ルールは cards.js。席(seat)と店を開いているか(shop)は接続ごとに持ち、進行中のゲームはメモリに置く
+  // (ゲーム中は持ち時間のタイマーが動いているので、DOは休止しない)
+  cardPlayer(username) {
+    return this.cardGame?.players.find((x) => x.u === username);
+  }
+
+  cardSeats() {
+    return this.plazaPeople().filter(({ p }) => p.seat).sort((a, b) => a.p.seat - b.p.seat);
+  }
+
+  cardMessage(ws, p, d) {
+    const game = this.cardGame;
+    const refuse = (error) => this.plazaSend(ws, { t: "game-error", error });
+    if (d.a === "open") {
+      ws.serializeAttachment({ ...p, shop: true });
+      return this.cardSend(ws, { ...p, shop: true });
+    }
+    if (d.a === "leave") {
+      ws.serializeAttachment({ ...p, seat: null, shop: !!d.stay });
+      if (game) removePlayer(game, p.u);
+      return this.cardChanged();
+    }
+    if (d.a === "join") {
+      if (p.seat) return;
+      const seats = this.cardSeats();
+      if (seats.length >= CARD_MAX) return refuse(`参加できるのは${CARD_MAX}人までです。`);
+      if (seats.some((x) => this.plazaHidden(p.u, x.p.u))) return refuse("いま参加している人との関係で、参加できません。");
+      ws.serializeAttachment({ ...p, shop: true, seat: Math.max(Date.now(), (seats.at(-1)?.p.seat || 0) + 1) });
+      return this.cardChanged();
+    }
+    if (d.a === "start") {
+      const seats = this.cardSeats();
+      if (game || !p.seat) return;
+      if (seats.length < CARD_MIN) return refuse(`${CARD_MIN}人以上で始められます。`);
+      this.cardResult = null;
+      this.cardGame = newGame(seats.map((x) => x.p));
+      return this.cardChanged();
+    }
+    if (d.a !== "play" && d.a !== "draw") return;
+    if (!this.cardPlayer(p.u)) return refuse("ゲームに参加していません。");
+    const error = d.a === "play" ? playCard(game, p.u, d.id, d.color) : drawCards(game, p.u);
+    if (error) return refuse(error);
+    this.cardChanged();
+  }
+
+  // 状態が変わるたびに呼ぶ。勝敗の確認、持ち時間の設定、画面への反映をする
+  cardChanged() {
+    let game = this.cardGame;
+    if (game && (game.winner || game.players.length < CARD_MIN)) {
+      this.cardResult = game.winner;
+      game = this.cardGame = null;
+    }
+    if (!game) {
+      clearTimeout(this.cardTimer);
+      this.cardTurn = null;
+    } else {
+      const { u } = turnPlayer(game);
+      const now = Date.now();
+      const ms = this.plazaPeople().some(({ p }) => p.u === u) ? CARD_TURN_MS : CARD_AWAY_MS;
+      // 同じ人の番が続いている間は、持ち時間を戻さない(番が変わったかは、last が作り直されたかで分かる)
+      const same = this.cardTurn?.u === u && (this.cardTurn.last === game.last || game.last?.kind === "leave");
+      this.cardTurn = { u, last: game.last, until: same ? Math.min(this.cardTurn.until, now + ms) : now + ms };
+      clearTimeout(this.cardTimer);
+      this.cardTimer = setTimeout(() => this.cardTimeout(), Math.max(0, this.cardTurn.until - now));
+    }
+    for (const { ws, p } of this.plazaPeople()) if (p.shop || this.cardPlayer(p.u)) this.cardSend(ws, p);
+  }
+
+  cardTimeout() {
+    const game = this.cardGame;
+    if (!game) return;
+    const player = turnPlayer(game);
+    drawCards(game, player.u, true);
+    if (player.misses >= CARD_MISSES) {
+      removePlayer(game, player.u);
+      const seat = this.cardSeats().find(({ p }) => p.u === player.u);
+      if (seat) seat.ws.serializeAttachment({ ...seat.p, seat: null });
+    }
+    this.cardChanged();
+  }
+
+  // ブロックしている・されている人の名前は出さない
+  cardSend(ws, p) {
+    const nameOf = (x) => (x.u !== p.u && this.plazaHidden(p.u, x.u) ? "ほかの参加者" : x.name);
+    const game = this.cardGame;
+    this.plazaSend(ws, {
+      t: "game",
+      seated: !!p.seat,
+      seats: this.cardSeats().map((x) => ({ name: nameOf(x.p), me: x.p.u === p.u })),
+      max: CARD_MAX,
+      min: CARD_MIN,
+      result: this.cardResult ? { name: nameOf(this.cardResult), me: this.cardResult.u === p.u, alone: !!this.cardResult.alone } : null,
+      game: game ? { ...gameView(game, p.u, nameOf), left: Math.max(0, this.cardTurn.until - Date.now()) } : null,
+    });
   }
 
   // ブロック・解除を、広場にいる2人の画面にすぐ反映する
@@ -1670,6 +1786,9 @@ export class ChatHub extends DurableObject {
     const hidden = this.plazaHidden(a, b);
     for (const [to, about] of [[one, two], [two, one]])
       this.plazaSend(to.ws, hidden ? { t: "leave", u: about.p.u } : { t: "join", person: this.plazaView(about.p) });
+    // 店の待合室で一緒なら、ブロックした側の席を外す
+    if (hidden && !this.cardGame && one.p.seat && two.p.seat) one.ws.serializeAttachment({ ...one.p, seat: null });
+    if (one.p.shop || two.p.shop) this.cardChanged();
   }
 
   // ----- オンライン状態 -----

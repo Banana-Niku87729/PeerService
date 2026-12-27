@@ -6,6 +6,9 @@ const RADIUS = 24; // 歩ける広さ(src/hub.js の PLAZA_RADIUS と合わせ�
 const FOUNTAIN = 3; // 噴水には入れない
 const SPEED = 6; // 1秒に進む距離
 const TURN = 1.8; // 1秒に向きが変わる角度
+const JUMP = 6.5; // 跳ぶ速さ
+const GRAVITY = 18;
+const SHOP = { x: 13, z: -13, wall: 4.4, near: 7.5 }; // ミニゲームの店の場所と、入れない範囲・入口が出る範囲
 const SEND_MS = 200; // 位置を送る間隔(動いたときだけ)
 const CHAT_MAX = 100;
 const BUBBLE_MS = 7000;
@@ -112,6 +115,30 @@ function buildWorld() {
   add(new THREE.CylinderGeometry(2.1, 2.1, 0.1, 32), 0x4aa8e0, 0, 0.6, 0);
   add(new THREE.CylinderGeometry(0.3, 0.45, 1.6, 16), 0x9aa0a8, 0, 1.2, 0);
   add(new THREE.SphereGeometry(0.45, 16, 12), 0x8fd3ff, 0, 2.1, 0);
+  // ミニゲームの店。入口は広場の真ん中を向く
+  const shop = new THREE.Group();
+  const wall = (geometry, color, x, y, z) => shop.add(add(geometry, color, x, y, z));
+  wall(new THREE.BoxGeometry(6, 3.6, 5), 0xe8b93c, 0, 1.8, 0);
+  wall(new THREE.BoxGeometry(6.8, 0.4, 5.8), 0xb3402e, 0, 3.8, 0);
+  wall(new THREE.BoxGeometry(1.5, 2.4, 0.1), 0x5a3a22, 0, 1.2, 2.55);
+  for (const side of [-1, 1]) wall(new THREE.BoxGeometry(1.2, 1, 0.1), 0xbfe6ff, side * 1.9, 1.9, 2.55);
+  shop.position.set(SHOP.x, 0, SHOP.z);
+  shop.rotation.y = Math.atan2(-SHOP.x, -SHOP.z);
+  scene.add(shop);
+  const path = add(new THREE.PlaneGeometry(2.4, 9), 0xc9b893, SHOP.x * 0.62, 0.005, SHOP.z * 0.62);
+  path.rotation.set(-Math.PI / 2, 0, shop.rotation.y, "XYZ");
+  const { sprite: sign } = makeSprite(420, 84, (ctx) => {
+    ctx.fillStyle = "#b3402e";
+    roundRect(ctx, 0, 0, 420, 84, 20);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold 44px ${FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("ミニゲームの店", 210, 45);
+  }, 1.1);
+  sign.position.set(SHOP.x, 5.1, SHOP.z);
+  scene.add(sign);
   // 広場のまわりの木
   for (let i = 0; i < 28; i++) {
     const angle = (i / 28) * Math.PI * 2;
@@ -226,7 +253,7 @@ function bubble(text) {
     ctx.textBaseline = "middle";
     lines.forEach((l, i) => ctx.fillText(l, 22, 35 + i * 40));
   }, 0.62);
-  sprite.position.y = 2.65 + sprite.scale.y / 2;
+  sprite.position.y = 2.95 + sprite.scale.y / 2;
   return sprite;
 }
 
@@ -236,24 +263,54 @@ function addPerson(p) {
   for (const c of p.u) hash = (hash * 31 + c.charCodeAt(0)) % 360;
   const color = `hsl(${hash}, 65%, 45%)`;
   const group = new THREE.Group();
-  const part = (geometry, tint, x, y, z) => {
+  const part = (geometry, tint, x, y, z, to = group) => {
     const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: new THREE.Color(tint) }));
     mesh.position.set(x, y, z);
-    group.add(mesh);
+    to.add(mesh);
   };
+  // 付け根を中心に振れる手足
+  const limb = (width, length, tint, x, y) => {
+    const joint = new THREE.Group();
+    joint.position.set(x, y, 0);
+    part(new THREE.BoxGeometry(width, length, width), tint, 0, -length / 2, 0, joint);
+    group.add(joint);
+    return joint;
+  };
+  const skin = "#ffe0d0";
   // 顔は -z の向き
-  part(new THREE.SphereGeometry(0.5, 24, 16), color, 0, 0.5, 0);
-  part(new THREE.SphereGeometry(0.4, 24, 16), "#ffe0d0", 0, 1.3, 0);
-  part(new THREE.SphereGeometry(0.06, 8, 8), "#222222", -0.14, 1.38, -0.36);
-  part(new THREE.SphereGeometry(0.06, 8, 8), "#222222", 0.14, 1.38, -0.36);
-  part(new THREE.SphereGeometry(0.07, 8, 8), "#e2574c", 0, 1.27, -0.4);
+  part(new THREE.BoxGeometry(0.7, 0.8, 0.4), color, 0, 1.05, 0);
+  part(new THREE.SphereGeometry(0.4, 24, 16), skin, 0, 1.8, 0);
+  part(new THREE.SphereGeometry(0.06, 8, 8), "#222222", -0.14, 1.88, -0.36);
+  part(new THREE.SphereGeometry(0.06, 8, 8), "#222222", 0.14, 1.88, -0.36);
+  part(new THREE.SphereGeometry(0.07, 8, 8), "#e2574c", 0, 1.77, -0.4);
+  const limbs = [limb(0.18, 0.75, skin, -0.46, 1.42), limb(0.18, 0.75, skin, 0.46, 1.42), limb(0.27, 0.68, "#3b4252", -0.19, 0.68), limb(0.27, 0.68, "#3b4252", 0.19, 0.68)];
   const tag = nameTag(p.name, p.avatar, color);
-  tag.position.y = 2.25;
+  tag.position.y = 2.6;
   group.add(tag);
   group.position.set(p.x, 0, p.z);
   group.rotation.y = p.r;
   scene.add(group);
-  people.set(p.u, { name: p.name, group, target: { x: p.x, z: p.z, r: p.r }, bubble: null, bubbleUntil: 0 });
+  people.set(p.u, { name: p.name, group, target: { x: p.x, z: p.z, r: p.r }, bubble: null, bubbleUntil: 0, limbs, stride: 0, swing: 0, fall: 0 });
+}
+
+function jump(p) {
+  if (p.group.position.y > 0) return false;
+  p.fall = JUMP;
+  p.group.position.y = 0.001;
+  return true;
+}
+
+// 進んだ距離に合わせて手足を振り、跳んでいれば落とす
+function animateBody(p, distance, dt) {
+  const at = p.group.position;
+  if (at.y > 0) {
+    at.y = Math.max(0, at.y + p.fall * dt);
+    p.fall -= GRAVITY * dt;
+  }
+  p.stride += distance * 2.2;
+  p.swing += ((distance / dt > 0.4 ? 0.7 : 0) - p.swing) * Math.min(1, 10 * dt);
+  const angle = at.y > 0 ? 0.5 : Math.sin(p.stride) * p.swing;
+  p.limbs.forEach((limb, i) => (limb.rotation.x = i === 0 || i === 3 ? angle : -angle));
 }
 
 function removePerson(id) {
@@ -285,6 +342,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - lastFrame) / 1000);
   lastFrame = now;
   const mine = people.get(me);
+  const before = new Map([...people.values()].map((p) => [p, { x: p.group.position.x, z: p.group.position.z }]));
   if (mine && socket?.readyState === WebSocket.OPEN) walk(mine, dt);
   for (const [id, p] of people) {
     if (id !== me) {
@@ -293,6 +351,7 @@ function frame(now) {
       p.group.position.z += (p.target.z - p.group.position.z) * k;
       p.group.rotation.y = turnToward(p.group.rotation.y, p.target.r, k);
     }
+    if (dt > 0) animateBody(p, Math.hypot(p.group.position.x - before.get(p).x, p.group.position.z - before.get(p).z), dt);
     if (p.bubble && now > p.bubbleUntil) {
       dispose(p.bubble);
       p.bubble = null;
@@ -300,8 +359,9 @@ function frame(now) {
   }
   if (mine) {
     const { x, z } = mine.group.position;
-    camera.position.set(x + Math.sin(cameraYaw) * 6, 3.6, z + Math.cos(cameraYaw) * 6);
-    camera.lookAt(x, 1.5, z);
+    camera.position.set(x + Math.sin(cameraYaw) * 6.5, 4.2, z + Math.cos(cameraYaw) * 6.5);
+    camera.lookAt(x, 1.8, z);
+    $("shop-btn").hidden = !$("shop").hidden || !$("notice").hidden || Math.hypot(x - SHOP.x, z - SHOP.z) > SHOP.near;
   }
   renderer.render(scene, camera);
 }
@@ -310,7 +370,7 @@ function walk(mine, dt) {
   const held = (...codes) => (codes.some((c) => pressed.has(c)) ? 1 : 0);
   const side = held("ArrowRight", "KeyD") - held("ArrowLeft", "KeyA") + stick.x;
   const ahead = held("ArrowUp", "KeyW") - held("ArrowDown", "KeyS") + stick.y;
-  const power = Math.min(1, Math.hypot(side, ahead));
+  const power = $("shop").hidden ? Math.min(1, Math.hypot(side, ahead)) : 0; // 店の中では歩かない
   const { position, rotation } = mine.group;
   if (power > 0.1) {
     cameraYaw -= Math.max(-1, Math.min(1, side)) * TURN * dt * (ahead < 0 ? 0.4 : 1);
@@ -322,7 +382,14 @@ function walk(mine, dt) {
     const limit = Math.max(FOUNTAIN, Math.min(RADIUS, far)) / far;
     x *= limit;
     z *= limit;
-    position.set(x, 0, z);
+    // 店の壁に沿って進む
+    const gap = Math.hypot(x - SHOP.x, z - SHOP.z) || 1;
+    if (gap < SHOP.wall) {
+      x = SHOP.x + ((x - SHOP.x) / gap) * SHOP.wall;
+      z = SHOP.z + ((z - SHOP.z) / gap) * SHOP.wall;
+    }
+    position.x = x;
+    position.z = z;
   }
   const now = performance.now();
   const moved = Math.abs(position.x - lastSent.x) > 0.02 || Math.abs(position.z - lastSent.z) > 0.02 || Math.abs(rotation.y - lastSent.r) > 0.03;
@@ -375,6 +442,7 @@ function connect() {
       entered = true;
       retries = 0;
       notice("");
+      if (!$("shop").hidden) sendGame("open"); // つなぎ直したので、店の様子を取り直す
     } else if (d.t === "join") {
       const known = people.has(d.person.u);
       addPerson(d.person);
@@ -385,6 +453,11 @@ function connect() {
       removePerson(d.u);
     } else if (d.t === "move") {
       for (const [u, x, z, r] of d.m) if (people.has(u)) people.get(u).target = { x, z, r };
+      for (const u of d.j || []) if (people.has(u)) jump(people.get(u));
+      return;
+    } else if (d.t === "game") return showGame(d);
+    else if (d.t === "game-error") {
+      $("game-error").textContent = d.error;
       return;
     } else if (d.t === "chat") return say(d.u, d.text);
     else if (d.t === "error") return log(d.error, { kind: "error" });
@@ -408,10 +481,168 @@ function connect() {
   };
 }
 
+// ===== ミニゲームの店(カラーカード) =====
+// 判定はすべてサーバー(src/hub.js・src/cards.js)。ここは表示と、押されたことを伝えるだけ
+const COLOR_NAMES = { red: "赤", blue: "青", green: "緑", yellow: "黄", black: "黒" };
+const VALUE_NAMES = { skip: "とばす", reverse: "逆回り", draw2: "+2", draw4: "+4", wild: "色替え" };
+let table = null; // サーバーから届いた、いまの状態
+let turnEnds = 0;
+let wild = null; // 色を選んでいる途中のカード
+
+function sendGame(a, more) {
+  $("game-error").textContent = "";
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "game", a, ...more }));
+  else $("game-error").textContent = "つながっていません。少し待ってからお試しください。";
+}
+
+function openShop() {
+  if ($("shop").hidden === false || $("shop-btn").hidden) return;
+  $("shop").hidden = false;
+  $("shop-btn").hidden = true;
+  $("lobby-text").textContent = "読み込んでいます...";
+  sendGame("open");
+}
+
+function closeShop() {
+  $("shop").hidden = true;
+  wild = null;
+  sendGame("leave");
+}
+
+function cardFace(card, tag = "div") {
+  const el = document.createElement(tag);
+  const value = VALUE_NAMES[card.value] || card.value;
+  el.className = `card ${card.color}${/[^\d+]/.test(value) ? " word" : ""}`;
+  el.append(value);
+  const small = document.createElement("small");
+  small.textContent = COLOR_NAMES[card.color];
+  el.append(small);
+  return el;
+}
+
+function lastText(last) {
+  if (!last) return "";
+  const who = last.me ? "あなた" : `${last.name}さん`;
+  if (last.kind === "play") return `${who}が「${COLOR_NAMES[last.color]} ${VALUE_NAMES[last.value] || last.value}」を出しました`;
+  if (last.kind === "draw") return `${who}が${last.count}枚引きました`;
+  if (last.kind === "timeout") return `${who}は時間切れで、${last.count}枚引きました`;
+  return `${who}がゲームから抜けました`;
+}
+
+function showGame(d) {
+  table = d;
+  const game = d.game;
+  const playing = !!game?.hand;
+  if (playing) $("shop").hidden = false; // つなぎ直したときも、続きから
+  if ($("shop").hidden) return;
+  $("lobby").hidden = playing;
+  $("table").hidden = !playing;
+  if (!playing) {
+    wild = null;
+    const r = d.result;
+    const result = r ? (r.me ? "あなたの勝ちです!🎉" : `${r.name}さんの勝ちです。`) + (r.alone ? "(ほかの人が抜けました)" : "") : "";
+    $("lobby-text").textContent = game
+      ? `いま${game.players.length}人が遊んでいます。${d.seated ? "次のゲームから参加します。" : "参加すると、次のゲームから入れます。"}`
+      : `${result ? `${result}\n` : ""}参加者 ${d.seats.length}人(${d.min}〜${d.max}人で遊べます)`;
+    $("lobby-list").replaceChildren(
+      ...d.seats.map((s) => {
+        const row = document.createElement("li");
+        row.textContent = s.me ? `${s.name}(あなた)` : s.name;
+        return row;
+      })
+    );
+    $("join-btn").hidden = d.seated;
+    $("unseat-btn").hidden = !d.seated;
+    $("start-btn").hidden = !d.seated || !!game;
+    $("start-btn").disabled = d.seats.length < d.min;
+    return;
+  }
+  turnEnds = performance.now() + game.left;
+  if (!game.myTurn || !game.hand.some((c) => c.id === wild)) wild = null;
+  $("players").replaceChildren(
+    ...game.players.map((p, i) => {
+      const row = document.createElement("li");
+      if (i === game.turn) row.className = "now";
+      row.textContent = `${p.me ? "あなた" : p.name} ${p.count}枚`;
+      return row;
+    })
+  );
+  $("top-card").replaceChildren(cardFace(game.top));
+  $("last-text").textContent = lastText(game.last);
+  $("draw-btn").disabled = !game.myTurn;
+  $("draw-btn").textContent = game.myTurn && game.stack ? `${game.stack}枚引く` : "山札から引く";
+  const order = ["red", "blue", "green", "yellow", "black"];
+  const scroll = $("hand").scrollTop;
+  $("hand").replaceChildren(
+    ...[...game.hand]
+      .sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color) || a.value.localeCompare(b.value))
+      .map((card) => {
+        const button = cardFace(card, "button");
+        button.type = "button";
+        button.disabled = !card.ok;
+        button.addEventListener("click", () => {
+          if (card.color !== "black") return sendGame("play", { id: card.id });
+          wild = card.id;
+          $("colors").hidden = false;
+        });
+        return button;
+      })
+  );
+  $("hand").classList.toggle("mine", game.myTurn);
+  $("hand").scrollTop = scroll;
+  $("colors").hidden = wild === null;
+  renderTurn();
+}
+
+function renderTurn() {
+  const game = table?.game;
+  if (!game?.hand || $("shop").hidden) return;
+  const left = Math.max(0, Math.ceil((turnEnds - performance.now()) / 1000));
+  const text = game.myTurn
+    ? game.stack ? `あなたの番です。${game.stack}枚引くか、同じカードを重ねてください` : "あなたの番です"
+    : `${game.players[game.turn].name}さんの番です`;
+  $("turn-text").textContent = `${text}(あと${left}秒)`;
+  $("turn-text").classList.toggle("mine", game.myTurn);
+}
+setInterval(renderTurn, 500);
+
+$("shop-btn").addEventListener("click", openShop);
+$("exit-btn").addEventListener("click", closeShop);
+$("join-btn").addEventListener("click", () => sendGame("join"));
+$("start-btn").addEventListener("click", () => sendGame("start"));
+$("draw-btn").addEventListener("click", () => sendGame("draw"));
+$("unseat-btn").addEventListener("click", () => sendGame("leave", { stay: true }));
+$("quit-btn").addEventListener("click", () => confirm("ゲームをやめますか?") && sendGame("leave", { stay: true }));
+$("color-cancel").addEventListener("click", () => {
+  wild = null;
+  $("colors").hidden = true;
+});
+for (const button of document.querySelectorAll("#colors [data-color]"))
+  button.addEventListener("click", () => {
+    sendGame("play", { id: wild, color: button.dataset.color });
+    wild = null;
+    $("colors").hidden = true;
+  });
+
 // ===== 操作 =====
+function jumpNow() {
+  const mine = people.get(me);
+  if (mine && $("shop").hidden && socket?.readyState === WebSocket.OPEN && jump(mine)) socket.send(JSON.stringify({ t: "jump" }));
+}
+$("jump-btn").addEventListener("pointerdown", jumpNow);
 const MOVE_KEYS = /^(Arrow(Up|Down|Left|Right)|Key[WASD])$/;
 addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!$("shop").hidden) {
+    if (e.key === "Escape" && !$("lobby").hidden) closeShop();
+    return;
+  }
+  if (e.code === "KeyE") return openShop();
+  if (e.code === "Space" && !(e.target instanceof HTMLButtonElement)) {
+    e.preventDefault();
+    if (!e.repeat) jumpNow();
+    return;
+  }
   if (e.key === "Enter" && e.target === document.body) {
     e.preventDefault();
     return $("chat-input").focus();
