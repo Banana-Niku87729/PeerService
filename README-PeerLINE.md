@@ -56,12 +56,22 @@ npx wrangler secret put GROQ_API_KEY
 wrangler.toml        設定 (静的ファイル + Durable Object)
 src/index.js         /peerapi/* を内部APIへ変換して Durable Object へ中継、/peerline/* の静的ファイルを配信
 src/hub.js           認証・ルーム・メッセージ・ファイル・WebSocket配信の本体
-public/              フロントエンド (index.html / style.css / app.js / _headers、ID・パスワードを忘れた人用の forgot.html / forgot.js)
+public/              フロントエンド (index.html / style.css / app.js / _headers、ID・パスワードを忘れた人用の forgot.html / forgot.js、オンライン広場の plaza.html / plaza.css / plaza.js)
 desktop/             Windows版 (WebView2でWeb版を表示し、タスクトレイに常駐)
 android/             Android版 (Kotlin + Jetpack Compose。Web版とは別に作った画面)
 dist/                ビルドした配布用ファイル
 peervideo/           PeerVIDEO(ショート動画)。別のWorkerとして動く。手順は peervideo/README.md
 ```
+
+## オンライン広場
+
+- 左下の🌍から開く、3Dの広場(`/peerline/plaza`)。ログイン中の人が、友だちでなくても同じ場所に集まり、歩きながらチャットできる
+- 操作は、パソコンは矢印キーかWASD、スマホは画面のスティック。画面をなぞると向きが変わる
+- 名前・ID・アイコンは、広場にいる全員に見える。位置とチャットは保存しない(管理者も後から見られない)。チャットの内容は自動チェックしない
+- どちらかがブロックしていれば、お互いに見えない。アカウントを停止されるか、ログアウトすると、広場からも出る
+- 同時に30人まで、チャットは1回100文字・10秒に5回まで。変えるときは `src/hub.js` の `PLAZA_` で始まる値を書き換える
+- 動きは0.2秒ごとにまとめて配り、止まっている間は何も送らない
+- 3Dの表示には three.js r128(MIT)を、jsDelivrからハッシュを確かめて読み込む
 
 ## Windows版
 

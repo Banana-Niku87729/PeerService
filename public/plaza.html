@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#87ceeb">
+  <title>オンライン広場 - PeerLINE</title>
+  <link rel="icon" type="image/png" sizes="300x300" href="peerline.png">
+  <link rel="stylesheet" href="plaza.css">
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js" integrity="sha256-knS7zsjZYWhibHMrXTHHdaqM+36qBZm+wMF1kIosHOI=" crossorigin="anonymous" defer></script>
+  <script src="plaza.js" defer></script>
+</head>
+<body>
+  <canvas id="view" aria-label="オンライン広場"></canvas>
+
+  <header>
+    <button type="button" id="close-btn">× 広場を閉じる</button>
+    <button type="button" id="people-btn" aria-expanded="false" aria-controls="people-panel">広場にいる人 <span id="people-count">0</span>人</button>
+  </header>
+
+  <section id="people-panel" hidden aria-label="広場にいる人">
+    <ul id="people-list"></ul>
+  </section>
+
+  <section id="chat" aria-label="広場チャット">
+    <ul id="chat-log" role="log"></ul>
+    <form id="chat-form" autocomplete="off">
+      <input type="text" id="chat-input" placeholder="広場チャット..." aria-label="広場チャット" maxlength="200" enterkeyhint="send" autocomplete="off">
+      <button type="submit">送信</button>
+    </form>
+  </section>
+
+  <div id="stick" aria-hidden="true"><div id="knob"></div></div>
+
+  <div id="notice" role="status">
+    <p id="notice-text">広場に接続しています...</p>
+    <div>
+      <button type="button" id="retry-btn" hidden>もう一度つなぐ</button>
+      <a id="home-link" href="./" hidden>PeerLINEを開く</a>
+    </div>
+  </div>
+</body>
+</html>

@@ -134,7 +134,8 @@ button.secondary:hover { background-color: #5a6268; }
   font-size: 16px;
 }
 .icon-btn.danger:hover { background: #e74c3c; }
-.peervideo-btn { display: flex; align-items: center; justify-content: center; }
+.peervideo-btn, .plaza-btn { display: flex; align-items: center; justify-content: center; }
+.plaza-btn { text-decoration: none; }
 .peervideo-btn img { width: 26px; height: 26px; }
 
 /* サイドバー（トーク一覧） */

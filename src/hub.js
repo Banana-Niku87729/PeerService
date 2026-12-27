@@ -27,6 +27,14 @@ const MAX_THUMB_LEN = 2100; // 通知に付けるアイコンの縮小画像(dat
 const MAX_ICON_FILE = 2 * 1024 * 1024; // R2に保存するアイコン
 const ICON_URL = "/peerapi/icons/"; // users.avatar / rooms.icon には、この後ろにIDを付けたURLを保存する
 const MAX_NAME = 20;
+// オンライン広場(3D)。位置とチャットは保存しない
+const PLAZA_TAG = "@plaza"; // 接続の目印。IDに使えない文字(@)を入れて、ユーザーと重ならないようにする
+const PLAZA_MAX = 30; // 同時に入れる人数
+const PLAZA_RADIUS = 24; // 歩ける広さ(public/plaza.js の RADIUS と合わせる)
+const PLAZA_TICK_MS = 200; // 動きをまとめて配る間隔
+const PLAZA_CHAT_MAX = 100; // チャット1回の文字数
+const PLAZA_CHAT_LIMIT = [5, 10_000]; // 10秒に5回まで
+const PLAZA_STALE_MS = 150_000; // これだけ応答がない接続は、いないものとして外す
 const MAX_FORWARD_TARGETS = 10; // 一度に転送できるトークの数
 const MAX_QUOTE = 200; // 返信に引用として付ける文字数
 const MAX_STICKER_FILE = 1.5 * 1024 * 1024;
@@ -739,6 +747,7 @@ export class ChatHub extends DurableObject {
       if (method === "GET" && path === "/api/me/standing") return json(this.standing(me.username));
       if (method === "POST" && path === "/api/me/penalties/seen") return this.markPenaltiesSeen(me.username);
       if (method === "GET" && path === "/api/ws") return this.openSocket(request, me.username);
+      if (method === "GET" && path === "/api/plaza") return this.openPlaza(request, me);
       if (method === "POST" && path === "/api/push/subscribe") return await this.savePushSubscription(request, me.username);
       if (method === "DELETE" && path === "/api/push/subscribe") return await this.deletePushSubscription(request, me.username);
       const muteMatch = path.match(/^\/api\/rooms\/([^/]+)\/notification-mute$/);
@@ -1044,6 +1053,7 @@ export class ChatHub extends DurableObject {
     if (me && expected && expected !== me.username) return json({ ok: true }); // 古い画面からは、別のアカウントをログアウトさせない
     const token = getCookie(request, "session");
     if (token) this.sql.exec("DELETE FROM sessions WHERE token_hash=?", await sha256(token));
+    if (me) for (const { ws, p } of this.plazaPeople()) if (p.session === me.tokenHash) this.plazaRemove(ws, 4001, "logged out");
     const res = json({ ok: true }, 200, { "Set-Cookie": sessionCookie("session", "", url, 0) });
     if (getCookie(request, "accounts")) this.setAccountsCookie(res, url, await this.savedAccounts(request));
     return res;
@@ -1476,8 +1486,9 @@ export class ChatHub extends DurableObject {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  webSocketMessage() {
-    // クライアント→サーバーのメッセージは使わない(pingは自動応答)
+  webSocketMessage(ws, message) {
+    // トークの接続では、クライアント→サーバーのメッセージは使わない(pingは自動応答)
+    if (this.isPlaza(ws)) this.plazaMessage(ws, message);
   }
 
   webSocketClose(ws) {
@@ -1494,6 +1505,173 @@ export class ChatHub extends DurableObject {
     this.socketGone(ws);
   }
 
+  // ----- オンライン広場 -----
+  // いる人の名前・位置は接続ごと(serializeAttachment)に持たせるので、DOが休止しても消えない
+  isPlaza(ws) {
+    return this.ctx.getTags(ws)[0] === PLAZA_TAG;
+  }
+
+  plazaPeople() {
+    return this.ctx
+      .getWebSockets(PLAZA_TAG)
+      .filter((ws) => ws.readyState === WebSocket.OPEN)
+      .map((ws) => ({ ws, p: ws.deserializeAttachment() }))
+      .filter(({ p }) => p && !p.gone);
+  }
+
+  // どちらかがブロックしていれば、お互いに見えない(動きを配るたびにDBを読まないよう、覚えておく)
+  plazaHidden(a, b) {
+    if (!this.plazaBlocks) {
+      const names = JSON.stringify(this.plazaPeople().map(({ p }) => p.u));
+      const rows = this.sql
+        .exec("SELECT blocker, blocked FROM blocks WHERE blocker IN (SELECT value FROM json_each(?)) AND blocked IN (SELECT value FROM json_each(?))", names, names)
+        .toArray();
+      this.plazaBlocks = new Set(rows.flatMap((r) => [`${r.blocker} ${r.blocked}`, `${r.blocked} ${r.blocker}`]));
+    }
+    return this.plazaBlocks.has(`${a} ${b}`);
+  }
+
+  plazaSend(ws, payload) {
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {}
+  }
+
+  // fromを見られる人(本人を除く)に送る
+  plazaCast(from, payload) {
+    for (const { ws, p } of this.plazaPeople()) if (p.u !== from && !this.plazaHidden(p.u, from)) this.plazaSend(ws, payload);
+  }
+
+  openPlaza(request, me) {
+    if (request.headers.get("Upgrade") !== "websocket") return err(426, "WebSocket required");
+    const username = me.username;
+    const now = Date.now();
+    const pair = new WebSocketPair();
+    const response = new Response(null, { status: 101, webSocket: pair[0] });
+    // 電波が切れたままの接続と、同じ人の古い画面を外す
+    for (const { ws, p } of this.plazaPeople()) {
+      const seen = Math.max(p.at, this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() || 0);
+      if (p.u === username) this.plazaRemove(ws, 4009, "opened elsewhere");
+      else if (now - seen > PLAZA_STALE_MS) this.plazaRemove(ws, 4000, "stale");
+    }
+    const others = this.plazaPeople();
+    if (others.length >= PLAZA_MAX) {
+      pair[1].accept();
+      pair[1].close(4008, "full");
+      return response;
+    }
+    const user = this.sql.exec("SELECT display_name AS name, avatar FROM users WHERE username=?", username).one();
+    const angle = Math.random() * Math.PI * 2;
+    const round = (n) => Math.round(n * 100) / 100;
+    const person = {
+      u: username,
+      name: user.name || username,
+      avatar: user.avatar?.startsWith(ICON_URL) ? user.avatar : null,
+      x: round(Math.sin(angle) * 7),
+      z: round(Math.cos(angle) * 7),
+      r: round(angle),
+    };
+    this.ctx.acceptWebSocket(pair[1], [PLAZA_TAG]);
+    pair[1].serializeAttachment({ ...person, at: now, session: me.tokenHash });
+    this.plazaBlocks = null;
+    this.plazaSend(pair[1], {
+      t: "welcome",
+      me: person,
+      people: others.filter(({ p }) => !this.plazaHidden(username, p.u)).map(({ p }) => this.plazaView(p)),
+    });
+    this.plazaCast(username, { t: "join", person });
+    return response;
+  }
+
+  plazaView({ u, name, avatar, x, z, r }) {
+    return { u, name, avatar, x, z, r };
+  }
+
+  plazaMessage(ws, message) {
+    const p = ws.deserializeAttachment();
+    if (!p || p.gone) return;
+    // 送りすぎる接続は切る(画面からは1秒に5回まで)
+    this.plazaRates ??= new WeakMap();
+    const now = Date.now();
+    let rate = this.plazaRates.get(ws);
+    if (!rate || now - rate.at > 5000) this.plazaRates.set(ws, (rate = { at: now, count: 0 }));
+    if (++rate.count > 100) return this.plazaRemove(ws, 4029, "too many messages");
+    if (typeof message !== "string" || message.length > 2000) return;
+    let d;
+    try {
+      d = JSON.parse(message);
+    } catch {
+      return;
+    }
+    if (d?.t === "move") {
+      if (![d.x, d.z, d.r].every(Number.isFinite)) return;
+      const far = Math.max(1, Math.hypot(d.x, d.z) / PLAZA_RADIUS);
+      const round = (n) => Math.round(n * 100) / 100;
+      ws.serializeAttachment({ ...p, x: round(d.x / far), z: round(d.z / far), r: round(d.r % (Math.PI * 2)) });
+      this.plazaMoved ??= new Set();
+      this.plazaMoved.add(p.u);
+      this.plazaTimer ??= setTimeout(() => this.plazaFlush(), PLAZA_TICK_MS);
+    } else if (d?.t === "chat") {
+      const text = typeof d.text === "string" ? d.text.replace(/\s+/g, " ").trim() : "";
+      if (!text) return;
+      if ([...text].length > PLAZA_CHAT_MAX) return this.plazaSend(ws, { t: "error", error: `チャットは${PLAZA_CHAT_MAX}文字までです。` });
+      // ログアウトやパスワードの変更で無効になったログインでは、発言させない
+      if (!this.sql.exec("SELECT 1 FROM sessions WHERE token_hash=? AND expires_at > ?", p.session, now).toArray().length)
+        return this.plazaRemove(ws, 4001, "logged out");
+      // 入り直しても回数が戻らないよう、人ごとに数える
+      this.plazaChats ??= new Map();
+      const [max, windowMs] = PLAZA_CHAT_LIMIT;
+      const recent = (this.plazaChats.get(p.u) || []).filter((t) => now - t < windowMs);
+      if (recent.length >= max) return this.plazaSend(ws, { t: "error", error: "送信が速すぎます。少し待ってからお試しください。" });
+      this.plazaChats.set(p.u, [...recent, now]);
+      this.plazaSend(ws, { t: "chat", u: p.u, text });
+      this.plazaCast(p.u, { t: "chat", u: p.u, text });
+    }
+  }
+
+  // たまった動きを、1人につき1通にまとめて配る
+  plazaFlush() {
+    this.plazaTimer = null;
+    const moved = this.plazaMoved || new Set();
+    this.plazaMoved = null;
+    const people = this.plazaPeople();
+    const moves = people.filter(({ p }) => moved.has(p.u)).map(({ p }) => [p.u, p.x, p.z, p.r]);
+    for (const { ws, p } of people) {
+      const m = moves.filter(([u]) => u !== p.u && !this.plazaHidden(p.u, u));
+      if (m.length) this.plazaSend(ws, { t: "move", m });
+    }
+  }
+
+  // 広場から外して、ほかの人に知らせる(codeがあれば接続も切る)
+  plazaRemove(ws, code, reason) {
+    const p = ws.deserializeAttachment();
+    if (!p || p.gone) return;
+    ws.serializeAttachment({ ...p, gone: true });
+    if (code) {
+      this.plazaSend(ws, { t: "closed", code }); // 切断の完了は遅れることがあるので、理由を先に伝える
+      try {
+        ws.close(code, reason);
+      } catch {}
+    }
+    this.plazaCast(p.u, { t: "leave", u: p.u });
+  }
+
+  plazaKick(username, code, reason) {
+    for (const { ws, p } of this.plazaPeople()) if (p.u === username) this.plazaRemove(ws, code, reason);
+  }
+
+  // ブロック・解除を、広場にいる2人の画面にすぐ反映する
+  plazaRefreshPair(a, b) {
+    this.plazaBlocks = null;
+    const people = this.plazaPeople();
+    const one = people.find(({ p }) => p.u === a);
+    const two = people.find(({ p }) => p.u === b);
+    if (!one || !two) return;
+    const hidden = this.plazaHidden(a, b);
+    for (const [to, about] of [[one, two], [two, one]])
+      this.plazaSend(to.ws, hidden ? { t: "leave", u: about.p.u } : { t: "join", person: this.plazaView(about.p) });
+  }
+
   // ----- オンライン状態 -----
   // 1台でも接続中の端末があればオンライン(exceptは切断処理中の接続)
   isOnline(username, except = null) {
@@ -1501,6 +1679,7 @@ export class ChatHub extends DurableObject {
   }
 
   socketGone(ws) {
+    if (this.isPlaza(ws)) return this.plazaRemove(ws);
     const username = this.ctx.getTags(ws)[0];
     if (!username) return;
     this.sql.exec("UPDATE users SET last_seen=? WHERE username=?", Date.now(), username);
@@ -1716,6 +1895,7 @@ export class ChatHub extends DurableObject {
     this.endLiveCalls(me, "blocked", target); // 通話中・着信中なら切る
     this.sendTo(me, { t: "rooms" }); // 自分の他端末だけに通知(相手には知らせない)
     this.refreshPresenceFor(target, me);
+    this.plazaRefreshPair(me, target);
     return json({ ok: true });
   }
 
@@ -1723,6 +1903,7 @@ export class ChatHub extends DurableObject {
     this.sql.exec("DELETE FROM blocks WHERE blocker=? AND blocked=?", me, target);
     this.sendTo(me, { t: "rooms" });
     this.refreshPresenceFor(target, me);
+    this.plazaRefreshPair(me, target);
     return json({ ok: true });
   }
 
@@ -2350,9 +2531,11 @@ export class ChatHub extends DurableObject {
     this.broadcastAll({ t: "rooms" });
   }
 
+  // 広場の接続には送らない
   broadcastAll(payload) {
     const text = JSON.stringify(payload);
     for (const ws of this.ctx.getWebSockets()) {
+      if (this.isPlaza(ws)) continue;
       try {
         ws.send(text);
       } catch {}
@@ -2626,6 +2809,7 @@ export class ChatHub extends DurableObject {
     this.endLiveCalls(username, "suspended"); // 通話中なら、相手にも終了を知らせる
     this.sql.exec("DELETE FROM sessions WHERE username=?", username);
     this.sql.exec("DELETE FROM push_subscriptions WHERE username=?", username);
+    this.plazaKick(username, 4003, "suspended");
     for (const ws of this.ctx.getWebSockets(username)) {
       try {
         ws.send(JSON.stringify({ t: "suspended", error: suspensionMessage(suspension) }));
@@ -2976,11 +3160,7 @@ export class ChatHub extends DurableObject {
     if (d.enabled && !days.length) return err(400, "曜日を1つ以上選んでください。");
     this.sql.exec("INSERT INTO settings(key, value) VALUES ('call_hours', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", JSON.stringify({ enabled: d.enabled, start: d.start, end: d.end, days }));
     const policy = this.callPolicyView();
-    for (const ws of this.ctx.getWebSockets()) {
-      try {
-        ws.send(JSON.stringify({ t: "callpolicy", policy }));
-      } catch {}
-    }
+    this.broadcastAll({ t: "callpolicy", policy });
     return json({ ok: true, callHours: policy });
   }
 
@@ -3680,6 +3860,7 @@ export class ChatHub extends DurableObject {
       this.sql.exec("DELETE FROM attempts WHERE key IN (?,?)", `login:u:${newId}`, `pw:u:${newId}`);
       this.sql.exec("UPDATE recoveries SET status='done', username=? WHERE id=?", newId, id);
     });
+    this.plazaKick(old, 4001, "account reset");
     for (const ws of this.ctx.getWebSockets(old)) {
       try {
         ws.close(4001, "account reset");

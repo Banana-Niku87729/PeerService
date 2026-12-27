@@ -1,2 +1,3 @@
 2026-12-26 PeerLINE 2.3.0とPeerVIDEOのソースコードを追加
 2026-12-26 AIに渡すためのディレクトリ構成(STRUCTURE.md)と、その自動更新(.github/)を追加。README.mdに使い方を追記
+2026-12-27 PeerLINE 2.4.0。オンライン広場(3D)を追加
