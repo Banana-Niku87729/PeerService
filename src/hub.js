@@ -94,7 +94,18 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // 公式Bot。ログインできず(パスワードが空)、友だち追加・グループ招待・返信・ブロック・ペナルティはすべて受け付けない。
 // すでにほかの人がこのIDを使っている場合は、Botを無効にする(その人のアカウントは変えない)
 const BOT_ID = "peerline";
+// 招待コード。1つで1人だけ登録できる。まぎらわしい文字(0 O 1 I L)は使わない
+const INVITE_CHARS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+const INVITE_LENGTH = 10;
+const INVITE_MS = 7 * 24 * 3600 * 1000; // 有効期間
+const INVITE_MAX = 5; // 1人が同時に持てる、未使用のコード
+const INVITE_MAX_ADMIN = 50; // 管理者の場合
+
 const XMAS_BADGE = "xmas2026"; // クリスマス限定バッジ2026
+
+// 季節テーマの期間(月×100+日、日本時間)。アプリにも送るので、アプリはここを変えるだけで切り替わる
+// Web版は public/extras.js の seasonOf も同じにする
+const SEASONS = [["halloween", 1025, 1031], ["christmas", 1220, 1226], ["countdown", 1227, 1231], ["newyear", 101, 107]];
 const BOT_NAME = "PeerLINE";
 const OFFICIAL_FILES = "official"; // 公式アカウントの添付の files.room_id(トークではない)
 const BOT_AVATAR = "/peerline/peerline.png";
@@ -655,6 +666,10 @@ export class ChatHub extends DurableObject {
       `CREATE TABLE IF NOT EXISTS user_badges(
         username TEXT NOT NULL, badge TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, PRIMARY KEY(username, badge))`,
       `CREATE TABLE IF NOT EXISTS badge_grants(badge TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`,
+      // 招待コード。使われたものは、誰が誰を招待したかの記録として残す
+      `CREATE TABLE IF NOT EXISTS invites(
+        code TEXT PRIMARY KEY, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_by TEXT, used_at INTEGER)`,
+      `CREATE INDEX IF NOT EXISTS idx_invites_by ON invites(created_by)`,
       // 2段階認証。認証アプリは1人で複数登録でき、1つでも登録があれば有効。last_step は使用済みコードの再利用を防ぐ
       `CREATE TABLE IF NOT EXISTS totp_devices(
         id TEXT PRIMARY KEY, username TEXT NOT NULL, name TEXT NOT NULL, secret TEXT NOT NULL,
@@ -789,6 +804,11 @@ export class ChatHub extends DurableObject {
       const callRoute = path.match(/^\/api\/calls\/([A-Za-z0-9_-]{10,40})\/(accept|end|signal|ping|audio)$/);
       if (callRoute && method === "POST") return await this.callAction(request, callRoute[1], callRoute[2], me.username);
 
+      if (method === "GET" && path === "/api/invites") return this.listInvites(me.username);
+      if (method === "POST" && path === "/api/invites") return this.createInvite(me.username);
+      const invite = path.match(/^\/api\/invites\/([0-9A-Z]{10})$/);
+      if (invite && method === "DELETE") return this.deleteInvite(invite[1], me.username);
+
       if (path === "/api/admin" || path.startsWith("/api/admin/")) {
         if (!this.isAdmin(me.username)) return err(403, "管理者だけが利用できます。");
         if (method === "GET" && path === "/api/admin") return json(this.adminSettings(me.username));
@@ -803,6 +823,7 @@ export class ChatHub extends DurableObject {
         if (method === "PUT" && path === "/api/admin/groups") return await this.setAutoGroup(request, me.username);
         if (method === "PUT" && path === "/api/admin/admins") return await this.setAdmin(request, me.username);
         if (method === "PUT" && path === "/api/admin/stars") return await this.setStar(request, me.username);
+        if (method === "PUT" && path === "/api/admin/invites") return await this.setInvitePolicy(request, me.username);
         if (method === "GET" && path === "/api/admin/penalties") return json(this.listPenalties());
         if (method === "POST" && path === "/api/admin/penalties") return await this.addPenalty(request, me.username);
         const penaltyUser = path.match(/^\/api\/admin\/penalties\/user\/([a-z0-9_-]{3,20})$/);
@@ -978,6 +999,10 @@ export class ChatHub extends DurableObject {
     if (!USERNAME_RE.test(username))
       return err(400, "IDは半角英数字・ハイフン・アンダースコアの3〜20文字にしてください(大文字小文字は区別しません)。");
     if (password.length < 8 || password.length > 128) return err(400, "パスワードは8〜128文字にしてください。");
+    // IDが使われているかを招待のない人に教えないよう、招待コードを先に確かめる
+    const code = this.normalizeInvite(body.invite);
+    const refused = this.inviteError(code);
+    if (refused) return refused;
     // 未登録の名前が ADMIN_USERS にあっても、第三者がその名前で登録して管理者になれないようにする
     if (!this.idAvailable(username)) return err(409, "このIDは既に使われています。");
 
@@ -987,10 +1012,114 @@ export class ChatHub extends DurableObject {
     // awaitを挟んだ後なので再確認(同時登録対策)
     if (!this.idAvailable(username))
       return err(409, "このIDは既に使われています。");
-    this.sql.exec("INSERT INTO users(username, pw, avatar, created_at) VALUES (?,?,NULL,?)", username, pw, Date.now());
+    const late = this.inviteError(code);
+    if (late) return late;
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("INSERT INTO users(username, pw, avatar, created_at) VALUES (?,?,NULL,?)", username, pw, now);
+      this.sql.exec("UPDATE invites SET used_by=?, used_at=? WHERE code=? AND used_by IS NULL", username, now, code);
+    });
     this.applyAutoJoin(username);
 
     return await this.signIn(request, url, username, body.keep);
+  }
+
+  // ----- 招待コード -----
+  // 見やすく区切った表示(ABCDE-FGHJK)や小文字のまま入力されても、同じコードとして扱う
+  normalizeInvite(value) {
+    return typeof value === "string" ? value.slice(0, 60).normalize("NFKC").toUpperCase().replace(/[^0-9A-Z]/g, "") : "";
+  }
+
+  // 登録に使えないコードなら理由を返す。まだ誰もいないサーバーでは、最初の1人だけコードなしで登録できる
+  inviteError(code) {
+    if (!this.sql.exec("SELECT 1 FROM users WHERE pw != ? LIMIT 1", BOT_PW).toArray().length) return null;
+    const refuse = (status, error) => json({ error, invite: true }, status);
+    if (!code) return refuse(403, "登録には招待コードが必要です。入力欄がない場合は、アプリを最新版にするか、ブラウザから登録してください。");
+    const row = this.sql.exec("SELECT created_by, expires_at, used_by FROM invites WHERE code=?", code).toArray()[0];
+    // 発行した人の許可が外れたり、停止されたりしている間は使えない
+    if (!row || row.used_by || row.expires_at <= Date.now() || !this.canInvite(row.created_by) || this.activeSuspension(row.created_by))
+      return refuse(403, "この招待コードは使えません。入力が間違っているか、使用済み・期限切れ・取り消し済みです。");
+    return null;
+  }
+
+  // 管理者のほかに、誰が発行できるか(初期設定は管理者だけ)
+  invitePolicy() {
+    let saved = {};
+    try {
+      const row = this.sql.exec("SELECT value FROM settings WHERE key='invites'").toArray()[0];
+      if (row) saved = JSON.parse(row.value);
+    } catch {}
+    return { stars: saved.stars === true, users: saved.users === true };
+  }
+
+  canInvite(username) {
+    if (this.isAdmin(username)) return true;
+    const policy = this.invitePolicy();
+    return policy.users || (policy.stars && this.isStar(username));
+  }
+
+  // 自分が発行したコード。管理者には全員の分を返す
+  invitesFor(me) {
+    const now = Date.now();
+    this.sql.exec("DELETE FROM invites WHERE used_by IS NULL AND expires_at <= ?", now);
+    const admin = this.isAdmin(me);
+    const invites = this.sql
+      .exec(
+        `SELECT code, created_by AS createdBy, created_at AS createdAt, expires_at AS expiresAt, used_by AS usedBy, used_at AS usedAt
+         FROM invites WHERE ? OR created_by=? ORDER BY used_by IS NOT NULL, COALESCE(used_at, created_at) DESC LIMIT 200`,
+        admin ? 1 : 0, me
+      )
+      .toArray()
+      .map((x) => ({ ...x, paused: !x.usedBy && (!this.canInvite(x.createdBy) || !!this.activeSuspension(x.createdBy)) }));
+    return {
+      invites,
+      max: admin ? INVITE_MAX_ADMIN : INVITE_MAX,
+      names: this.namesOf([...new Set(invites.flatMap((x) => [x.createdBy, x.usedBy]).filter(Boolean))]),
+    };
+  }
+
+  listInvites(me) {
+    if (!this.canInvite(me)) return err(403, "招待コードを発行する許可がありません。");
+    return json(this.invitesFor(me));
+  }
+
+  createInvite(me) {
+    if (!this.canInvite(me)) return err(403, "招待コードを発行する許可がありません。");
+    const now = Date.now();
+    const max = this.isAdmin(me) ? INVITE_MAX_ADMIN : INVITE_MAX;
+    const { n } = this.sql.exec("SELECT COUNT(*) AS n FROM invites WHERE created_by=? AND used_by IS NULL AND expires_at > ?", me, now).one();
+    if (n >= max) return err(409, `未使用の招待コードは、1人${max}個までです。使われるのを待つか、いらないコードを取り消してください。`);
+    let code = "";
+    while (code.length < INVITE_LENGTH) {
+      // 文字の出やすさが偏らないよう、割り切れない範囲の値は捨てる
+      const [byte] = crypto.getRandomValues(new Uint8Array(1));
+      if (byte < 256 - (256 % INVITE_CHARS.length)) code += INVITE_CHARS[byte % INVITE_CHARS.length];
+    }
+    this.sql.exec("INSERT INTO invites(code, created_by, created_at, expires_at) VALUES (?,?,?,?)", code, me, now, now + INVITE_MS);
+    return json({ ...this.invitesFor(me), created: code });
+  }
+
+  // 未使用のコードを取り消す。管理者は、ほかの人のコードも取り消せる
+  deleteInvite(code, me) {
+    if (!this.canInvite(me)) return err(403, "招待コードを発行する許可がありません。");
+    const row = this.sql.exec("SELECT created_by, used_by FROM invites WHERE code=?", code).toArray()[0];
+    if (!row || (row.created_by !== me && !this.isAdmin(me))) return err(404, "この招待コードは見つかりません。");
+    if (row.used_by) return err(409, "この招待コードは、もう使われています。");
+    this.sql.exec("DELETE FROM invites WHERE code=?", code);
+    return json(this.invitesFor(me));
+  }
+
+  async setInvitePolicy(request, me) {
+    const d = await readJson(request);
+    const policy = this.invitePolicy();
+    for (const key of ["stars", "users"]) {
+      if (d[key] === undefined) continue;
+      if (typeof d[key] !== "boolean") return err(400, "設定の形式が正しくありません。");
+      policy[key] = d[key];
+    }
+    this.sql.exec("INSERT INTO settings(key, value) VALUES ('invites', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", JSON.stringify(policy));
+    this.refreshEveryone(); // 設定の「招待コード」を、出したり消したりする
+    return json(this.adminSettings(me));
   }
 
   // 新しく使えるIDか。ほかの人が以前使っていたIDも、なりすまし防止のため使えない
@@ -1356,18 +1485,12 @@ export class ChatHub extends DurableObject {
   }
 
   // 使える季節テーマ。期間中なら解放を記録する。管理者はいつでも全部使える
-  // 期間は日本時間。画面側(extras.js の seasonOf)と同じにする
   seasonThemes(me, admin) {
     const now = new Date(Date.now() + 9 * 3600 * 1000);
-    const month = now.getUTCMonth() + 1;
-    const day = now.getUTCDate();
-    const current =
-      month === 10 && day >= 25 ? "halloween" :
-      month === 12 && day >= 20 && day <= 26 ? "christmas" :
-      month === 12 && day === 31 ? "countdown" :
-      month === 1 && day <= 7 ? "newyear" : "";
+    const today = (now.getUTCMonth() + 1) * 100 + now.getUTCDate();
+    const current = SEASONS.find(([, from, to]) => today >= from && today <= to)?.[0];
     if (current) this.sql.exec("INSERT OR IGNORE INTO theme_unlocks(username, theme, created_at) VALUES (?,?,?)", me, current, Date.now());
-    if (admin) return ["halloween", "christmas", "countdown", "newyear"];
+    if (admin) return SEASONS.map(([name]) => name);
     return this.sql.exec("SELECT theme FROM theme_unlocks WHERE username=?", me).toArray().map((x) => x.theme);
   }
 
@@ -1461,6 +1584,7 @@ export class ChatHub extends DurableObject {
     profile.xmasBadgeHidden = !!xmas?.hidden;
     if (profile.admin) profile.botXmasBadgeHidden = !!this.badgeState(XMAS_BADGE, BOT_ID)?.hidden;
     profile.star = this.isStar(me);
+    profile.canInvite = this.canInvite(me);
     profile.standing = this.standing(me);
     if (profile.admin) profile.callFlags = this.pendingCallFlags();
     const lim = this.fileLimits(me);
@@ -1468,7 +1592,7 @@ export class ChatHub extends DurableObject {
     return {
       me: profile, bot: this.botReady ? BOT_ID : null, users, names, verified: this.verifiedFor(me), eugenol: this.eugenolBadges(Object.keys(names)),
       xmasBadge: this.badgeHolders(XMAS_BADGE, Object.keys(names)),
-      presence, rooms, blocks, mutedRooms, pinnedRooms, limits, callPolicy: this.callPolicyView(),
+      presence, rooms, blocks, mutedRooms, pinnedRooms, limits, callPolicy: this.callPolicyView(), seasons: SEASONS,
       // 番号は package.json、日時はCloudflareにデプロイした時刻(自動)
       version: { name: pkg.version, deployedAt: Date.parse(this.env.CF_VERSION?.timestamp) || null },
     };
@@ -2765,6 +2889,7 @@ export class ChatHub extends DurableObject {
     return {
       owner: owners.includes(me),
       callHours: this.callPolicyView(),
+      invitePolicy: this.invitePolicy(),
       admins,
       friends,
       stars,
@@ -4005,6 +4130,7 @@ export class ChatHub extends DurableObject {
       theme_unlocks: ["username"], user_badges: ["username"], eugenol_links: ["username"], eugenol_states: ["username"], uploads: ["username"],
       name_history: ["username"], retired_ids: ["username"], recoveries: ["username", "handled_by"],
       penalties: ["username", "created_by", "revoked_by"],
+      invites: ["created_by", "used_by"],
       totp_devices: ["username"], totp_pending: ["username"], backup_codes: ["username"],
     };
     for (const [table, names] of Object.entries(columns))

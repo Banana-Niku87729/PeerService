@@ -75,6 +75,7 @@ fun LoginForm(register: Boolean, onDone: () -> Unit = {}) {
     var id by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
+    var invite by rememberSaveable { mutableStateOf("") }
     var needCode by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -86,7 +87,7 @@ fun LoginForm(register: Boolean, onDone: () -> Unit = {}) {
         error = null
         // 画面が切り替わっても最後まで進むよう、アプリ側で実行する
         val job = Store.scope.launch {
-            try { Store.login(id.trim(), password, code.trim(), register); onDone() } catch (e: Exception) {
+            try { Store.login(id.trim(), password, code.trim(), register, invite.trim()); onDone() } catch (e: Exception) {
                 if (e is ApiError && e.twoFactor) needCode = true
                 error = if (e is ApiError && e.twoFactor && code.isEmpty()) null else e.userText()
             }
@@ -102,7 +103,10 @@ fun LoginForm(register: Boolean, onDone: () -> Unit = {}) {
             supportingText = if (register) { { Text("8文字以上") } } else null,
             visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = { IconButton({ visible = !visible }) { Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (visible) "パスワードを隠す" else "パスワードを表示") } },
-            keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, false, KeyboardType.Password, ImeAction.Go), keyboardActions = KeyboardActions(onGo = { submit() }))
+            keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, false, KeyboardType.Password, if (register) ImeAction.Next else ImeAction.Go), keyboardActions = KeyboardActions(onGo = { submit() }))
+        if (register) OutlinedTextField(invite, { invite = it.take(20) }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("招待コード") }, singleLine = true,
+            supportingText = { Text("登録には、コードを発行できる人からもらった招待コードが必要です") },
+            keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, false, KeyboardType.Ascii, ImeAction.Go), keyboardActions = KeyboardActions(onGo = { submit() }))
         if (needCode && !register) OutlinedTextField(code, { code = it.take(20) }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("2段階認証のコード") }, singleLine = true,
             supportingText = { Text("認証アプリの6桁のコード、またはバックアップコード") },
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, false, KeyboardType.Ascii, ImeAction.Go), keyboardActions = KeyboardActions(onGo = { submit() }))

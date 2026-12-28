@@ -376,7 +376,7 @@ themeSelect.value = readAppearance("peerline-theme", "system");
 const SEASONS = {
   halloween: ["ハロウィン", "10/25〜31"],
   christmas: ["クリスマス", "12/20〜26"],
-  countdown: ["大晦日カウントダウン", "12/31"],
+  countdown: ["新年カウントダウン", "12/27〜31"],
   newyear: ["お正月", "1/1〜7"],
 };
 const JST = 9 * 3600 * 1000;
@@ -385,7 +385,7 @@ function seasonOf(date) {
   const month = date.getUTCMonth() + 1, day = date.getUTCDate();
   return month === 10 && day >= 25 ? "halloween"
     : month === 12 && day >= 20 && day <= 26 ? "christmas"
-    : month === 12 && day === 31 ? "countdown"
+    : month === 12 && day >= 27 ? "countdown"
     : month === 1 && day <= 7 ? "newyear" : "";
 }
 let lastSeason = seasonOf(jstNow());
@@ -427,9 +427,9 @@ function applyAppearance() {
   const choice = renderSeasonSelect(current);
   const season = choice === "off" ? "" : choice === "auto" ? current : choice;
   if (root.dataset.season !== season) root.dataset.season = season;
-  // クリスマステーマの間は、タブのアイコンも差し替える
+  // 季節のテーマの間は、タブのアイコンも差し替える(年末年始は同じアイコン)
   const icon = document.querySelector('link[rel="icon"]');
-  const href = season === "christmas" ? "peerline_xmas.png" : "peerline.png";
+  const href = { christmas: "peerline_xmas.png", countdown: "peerline-countdown.png", newyear: "peerline-countdown.png" }[season] || "peerline.png";
   if (icon.getAttribute("href") !== href) icon.setAttribute("href", href);
   updateCountdown();
   if (current !== lastSeason) {
@@ -439,7 +439,7 @@ function applyAppearance() {
   }
 }
 
-// ----- 大晦日のカウントダウン -----
+// ----- 新年のカウントダウン -----
 let lastRemaining = null;
 let greetingTimer = null;
 function updateCountdown() {

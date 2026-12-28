@@ -2,8 +2,6 @@ package com.rec877.peerline
 
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.material3.IconButtonDefaults
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
@@ -262,7 +260,10 @@ private fun ChatBody(roomId: String, season: Season?) {
             ConnectionBar()
             AudioBar()
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (season != null) SeasonBackground(season, Modifier.matchParentSize())
+                if (season != null) {
+                    SeasonBackground(season, Modifier.matchParentSize())
+                    SeasonFall(season, Modifier.matchParentSize())
+                }
                 val ink = if (season != null) Color.White else Color.Unspecified
                 when {
                     messages == null && error != null -> Empty("読み込めませんでした", error!!, ink = ink) { TextButton({ scope.launch { load() } }) { Text("もう一度試す") } }
@@ -280,10 +281,7 @@ private fun ChatBody(roomId: String, season: Season?) {
                         if (Store.hasMore[roomId] == true) item("more") { Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) } }
                     }
                 }
-                if (season != null) {
-                    SeasonFall(season, Modifier.matchParentSize())
-                    if (season != Season.COUNTDOWN) Garland(season)
-                }
+                if (season != null && season != Season.COUNTDOWN) Garland(season)
                 androidx.compose.animation.AnimatedVisibility(away, Modifier.align(Alignment.BottomEnd).padding(14.dp), enter = scaleIn(), exit = scaleOut()) {
                     Box {
                         SmallFloatingActionButton({ scope.launch { if (list.firstVisibleItemIndex > 30) list.scrollToItem(30); list.animateScrollToItem(0) } }, shape = CircleShape, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { Icon(Icons.Rounded.KeyboardArrowDown, "一番下へ") }
@@ -355,7 +353,7 @@ private fun MessageRow(m: Msg, room: Room, first: Boolean, last: Boolean, flash:
                 Spacer(Modifier.width(8.dp))
             }
             Column(Modifier.weight(1f, false).widthIn(max = 420.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-                if (!mine && room.isGroup && first) NameText(m.sender, Store.name(m.sender), MaterialTheme.typography.labelMedium, Modifier.padding(start = 6.dp, bottom = 3.dp), LocalChat.current.subtle)
+                if (!mine && room.isGroup && first) NameText(m.sender, Store.name(m.sender), MaterialTheme.typography.labelMedium, Modifier.padding(start = 6.dp, bottom = 3.dp).seasonLabel(), LocalChat.current.subtle)
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (mine) Meta(m, room, last, true, onReaders)
                     CompositionLocalProvider(LocalMenu provides onMenu) {
@@ -372,12 +370,16 @@ private fun MessageRow(m: Msg, room: Room, first: Boolean, last: Boolean, flash:
     }
 }
 
+/** 季節のテーマの間は、名前や時刻が背景に重なっても読めるように下地を付ける */
+@Composable
+private fun Modifier.seasonLabel() = if (SeasonChoice.active == null) this else clip(RoundedCornerShape(7.dp)).background(LocalChat.current.chip).padding(horizontal = 6.dp, vertical = 1.dp)
+
 @Composable
 private fun Meta(m: Msg, room: Room, last: Boolean, mine: Boolean, onReaders: () -> Unit) {
     val readers = if (mine) Store.readers(m).size else 0
     if (!last && m.editedAt == null && !(mine && room.isGroup && readers > 0)) return
-    Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-        val style = MaterialTheme.typography.labelSmall.let { if (SeasonChoice.active != null) it.copy(shadow = Shadow(Color.Black, Offset(0f, 2f), 6f)) else it }
+    Column(Modifier.seasonLabel(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+        val style = MaterialTheme.typography.labelSmall
         val color = LocalChat.current.subtle
         if (m.editedAt != null) Text("編集済み", style = style, color = color)
         if (mine && readers > 0 && (last || room.isGroup)) Text(if (room.isGroup) "既読 $readers" else "既読", (if (room.isGroup) Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "読んだ人を見る") { onReaders() } else Modifier), style = style, color = color)

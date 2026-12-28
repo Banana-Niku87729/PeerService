@@ -20,8 +20,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // 配るたびに versionCode を1つ上げる(上げないと、上書きで更新できない)
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.1"
         buildConfigField("String", "BASE_URL", "\"https://rec877.com\"")
         // wrangler.toml の VAPID_PUBLIC_KEY と同じもの
         buildConfigField("String", "VAPID_KEY", "\"BJiZEEy-L6CgxcJ6OCTXh4sdrPnD-OoqI-9ICAKsaWfHRqYGAVTFxeXPnEfLRNQr160-lAE1es0QhMO0KmRvyoc\"")

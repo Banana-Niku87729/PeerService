@@ -49,7 +49,7 @@ data class Me(
     val username: String, val name: String, val avatar: String?, val admin: Boolean, val badgePrivate: Boolean, val denyView: Boolean,
     /** クリスマス限定バッジ2026 */
     val xmasBadge: Boolean, val xmasBadgeHidden: Boolean,
-    val eugenol: Boolean, val star: Boolean, val recoveryApproved: Boolean, val adminTodo: Int, val standing: Standing,
+    val eugenol: Boolean, val star: Boolean, val canInvite: Boolean, val recoveryApproved: Boolean, val adminTodo: Int, val standing: Standing,
     /** 解放した季節のテーマ */
     val themes: List<String>,
 )
@@ -114,7 +114,7 @@ fun meOf(o: JSONObject): Me {
     return Me(
         o.getString("username"), o.str("name") ?: o.getString("username"), o.str("avatar"), o.optBoolean("admin"), o.optBoolean("badgePrivate"), o.optBoolean("denyView"),
         o.optBoolean("xmasBadge"), o.optBoolean("xmasBadgeHidden"),
-        o.optBoolean("eugenol"), o.optBoolean("star"), o.optBoolean("recoveryApproved"), o.optInt("recoveries") + o.optInt("callFlags"),
+        o.optBoolean("eugenol"), o.optBoolean("star"), o.optBoolean("canInvite"), o.optBoolean("recoveryApproved"), o.optInt("recoveries") + o.optInt("callFlags"),
         Standing(
             s.optString("level", "good"),
             s.optJSONArray("active").objects().map { Penalty(it.optString("kind"), it.optInt("points"), it.optString("reason"), it.longOrNull("expiresAt")) },

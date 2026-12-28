@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import org.json.JSONArray
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -82,7 +83,7 @@ enum class Season(
         listOf(0f to Color(0xFF0F2344), 1f to Color(0xFF2B5078)),
         Stripes(false, Color(0xFF14532D) to 12.dp, Color(0xFF17603A) to 12.dp), Stripes(false, Color(0xFFC82839) to 10.dp, Color.White to 10.dp),
         R.drawable.season_christmas_scene, R.drawable.season_christmas_fall, R.drawable.season_christmas_garland, R.drawable.season_christmas_hat),
-    COUNTDOWN("countdown", "大晦日カウントダウン", "12/31", "🎆",
+    COUNTDOWN("countdown", "新年カウントダウン", "12/27〜31", "🎆",
         listOf(Color(0xFF0B1233), Color(0xFF2B1C52)), Color(0xFFFFE39A), Color(0xFFE8B84A), Color(0xFF1A1200),
         listOf(0f to Color(0xFF05081A), 0.6f to Color(0xFF101A45), 1f to Color(0xFF35245C)),
         Stripes(true, Color(0xFF1A1742) to 24.dp), Stripes(false, Color(0xFFE8B84A) to 10.dp, Color(0xFF0B1233) to 10.dp),
@@ -97,14 +98,9 @@ enum class Season(
         private val JST = ZoneId.of("Asia/Tokyo")
         fun now(): ZonedDateTime = ZonedDateTime.now(JST)
 
-        /** 期間は日本時間。サーバー(hub.js の seasonThemes)と同じにする */
-        fun of(d: LocalDate): Season? = when {
-            d.monthValue == 10 && d.dayOfMonth >= 25 -> HALLOWEEN
-            d.monthValue == 12 && d.dayOfMonth in 20..26 -> CHRISTMAS
-            d.monthValue == 12 && d.dayOfMonth == 31 -> COUNTDOWN
-            d.monthValue == 1 && d.dayOfMonth <= 7 -> NEWYEAR
-            else -> null
-        }
+        /** 期間(月×100+日、日本時間)。サーバー(hub.js の SEASONS)から届いたら、そちらを使う */
+        var periods: List<Pair<Season, IntRange>> = listOf(HALLOWEEN to 1025..1031, CHRISTMAS to 1220..1226, COUNTDOWN to 1227..1231, NEWYEAR to 101..107)
+        fun of(d: LocalDate): Season? = (d.monthValue * 100 + d.dayOfMonth).let { day -> periods.firstOrNull { day in it.second }?.first }
     }
 }
 
@@ -112,6 +108,16 @@ enum class Season(
 object SeasonChoice {
     var value by mutableStateOf("auto"); private set
     var current by mutableStateOf(Season.of(Season.now().toLocalDate())); private set
+
+    /** サーバーから届いた期間に合わせる。アプリを更新しなくても、期間の変更が反映される */
+    fun applyPeriods(a: JSONArray?) {
+        if (a == null) return
+        Season.periods = (0 until a.length()).mapNotNull { i ->
+            val x = a.optJSONArray(i) ?: return@mapNotNull null
+            Season.entries.firstOrNull { it.key == x.optString(0) }?.let { it to x.optInt(1)..x.optInt(2) }
+        }
+        current = Season.of(Season.now().toLocalDate())
+    }
 
     fun load() { value = Store.prefs.getString("season", "auto") ?: "auto" }
     fun choose(v: String) { value = v; Store.prefs.edit().putString("season", v).apply() }
@@ -237,7 +243,7 @@ fun SeasonBackground(s: Season, modifier: Modifier = Modifier) {
     })
 }
 
-/** 降る雪・飛ぶコウモリ・花びら・花火。タップの邪魔はしない(絵は一度だけ描き、重ねた板を動かす) */
+/** 降る雪・飛ぶコウモリ・花びら・花火。メッセージの後ろに置く(絵は一度だけ描き、重ねた板を動かす) */
 @Composable
 fun SeasonFall(s: Season, modifier: Modifier = Modifier) {
     val image = ImageBitmap.imageResource(s.fall)
@@ -252,7 +258,7 @@ fun SeasonFall(s: Season, modifier: Modifier = Modifier) {
         }.graphicsLayer {
             val tile = 400.dp.toPx()
             when (s) {
-                Season.COUNTDOWN -> alpha = 0.25f + 0.75f * t.value
+                Season.COUNTDOWN -> alpha = 0.5f + 0.5f * t.value
                 Season.HALLOWEEN -> { translationX = tile * t.value; translationY = 24.dp.toPx() * (1 - kotlin.math.abs(2 * t.value - 1)) }
                 else -> translationY = tile * t.value
             }

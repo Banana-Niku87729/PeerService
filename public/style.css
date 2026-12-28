@@ -1065,6 +1065,10 @@ body.page { display: block; height: auto; min-height: 100vh; padding: 24px 12px;
 .set-form label { display: block; margin-bottom: 5px; font-size: 14px; }
 .set-form input { margin-bottom: 16px; }
 .settings-panel > .search-box { max-width: 400px; }
+.invite-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.invite-info small { display: block; color: #6b7177; }
+.invite-code { font-family: ui-monospace, Consolas, monospace; font-size: 17px; letter-spacing: 1px; }
+.invite-actions { display: flex; flex-shrink: 0; gap: 6px; margin-left: 10px; }
 .settings-panel .block-item { padding: 9px 0; border-bottom: 1px solid #f1f2f4; }
 /* オン・オフのスイッチ */
 .switch { cursor: pointer; }

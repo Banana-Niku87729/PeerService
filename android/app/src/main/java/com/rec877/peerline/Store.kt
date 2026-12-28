@@ -104,9 +104,9 @@ object Store {
 
     // ===== ログイン =====
     /** 失敗したら例外。2段階認証のコードが要るときは ApiError.twoFactor が true */
-    suspend fun login(username: String, password: String, code: String, register: Boolean) {
+    suspend fun login(username: String, password: String, code: String, register: Boolean, invite: String = "") {
         Api.account = null
-        Api.post(if (register) "/register" else "/login", json { put("username", username); put("password", password); put("code", code); put("keep", true) })
+        Api.post(if (register) "/register" else "/login", json { put("username", username); put("password", password); put("code", code); put("invite", invite); put("keep", true) })
         enter()
     }
 
@@ -196,6 +196,7 @@ object Store {
         pinned = d.optJSONArray("pinnedRooms").strings().toSet()
         d.optJSONObject("limits")?.let { limits = Limits(it.optLong("maxFile"), it.optLong("imageLimit"), it.optLong("plainFile")) }
         applyCallPolicy(d.optJSONObject("callPolicy"))
+        SeasonChoice.applyPeriods(d.optJSONArray("seasons"))
         d.optJSONObject("version")?.let { serverVersion = it.optString("name") }
         val list = d.getJSONArray("rooms").objects().map(::roomOf)
         val ids = list.map { it.id }.toSet()

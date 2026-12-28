@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwitchAccount
@@ -85,6 +86,7 @@ fun SettingsTab() {
         Line("パスワードと2段階認証", icon = Icons.Rounded.Key, onClick = { Nav.open(Screen.Settings("security")) })
         Line("アカウントのステータス", detail = levels[me.standing.level], icon = Icons.Rounded.Shield, onClick = { Nav.open(Screen.Settings("standing")) })
         Line("Eugenol連携", detail = if (me.eugenol) "連携済み" else "大きいファイルを送れるようになります", icon = Icons.Rounded.Link, onClick = { WebActivity.settings(context, "eugenol") })
+        if (me.canInvite) Line("招待コード", detail = "新しく登録する人に渡すコードを発行します", icon = Icons.Rounded.PersonAdd, onClick = { WebActivity.settings(context, "invite") })
         if (me.admin) Line("管理者メニュー", detail = if (me.adminTodo > 0) "対応待ちが${me.adminTodo}件あります" else null, icon = Icons.Rounded.AdminPanelSettings, onClick = { WebActivity.settings(context, "admin") }) { if (me.adminTodo > 0) Badge { Text("${me.adminTodo}") } }
         Line("アプリの更新", detail = updateText(), icon = Icons.Rounded.SystemUpdate, onClick = { Nav.open(Screen.Settings("update")) }) { if (Updater.state is UpdateState.Ready) Badge() }
         Line("アカウントの切り替え", icon = Icons.Rounded.SwitchAccount, onClick = { Nav.open(Screen.Settings("accounts")) })

@@ -347,6 +347,7 @@ async function submitAuth(kind) {
   const password = $("password-input").value;
   const msg = $("auth-message");
   const code = kind === "login" ? $("totp-input").value.trim() : "";
+  const invite = kind === "register" ? $("invite-input").value.trim() : "";
   msg.className = "error";
   if (!username || !password) {
     msg.textContent = "IDとパスワードを入力してください。";
@@ -354,13 +355,16 @@ async function submitAuth(kind) {
   }
   msg.textContent = kind === "register" ? "登録中..." : "ログイン中...";
   try {
-    await api(kind === "register" ? "/api/register" : "/api/login", { method: "POST", json: { username, password, code, keep: isPWA() } });
+    await api(kind === "register" ? "/api/register" : "/api/login", { method: "POST", json: { username, password, code, invite, keep: isPWA() } });
     setAddingAccount(false);
     $("password-input").value = "";
+    $("invite-input").value = "";
+    $("invite-field").classList.add("hidden");
     resetTotpInput();
     await startApp();
   } catch (e) {
     msg.textContent = e.message;
+    if (kind === "register" && !$("invite-input").value.trim()) $("invite-input").focus();
     if (e.twoFactor) {
       $("totp-field").classList.remove("hidden");
       $("totp-input").value = "";
@@ -383,6 +387,20 @@ $("auth-form").addEventListener("submit", (e) => {
 });
 $("register-btn").addEventListener("click", () => {
   $("password-input").autocomplete = "new-password";
+  // 1回目は招待コードの欄を出し、2回目で登録する
+  if ($("invite-field").classList.contains("hidden")) {
+    $("invite-field").classList.remove("hidden");
+    $("auth-message").className = "note";
+    $("auth-message").textContent = "ID・パスワード・招待コードを入力して、もう一度「新規登録」を押してください。";
+    $($("username-input").value.trim() && $("password-input").value ? "invite-input" : "username-input").focus();
+    return;
+  }
+  submitAuth("register");
+});
+// 招待コードの欄でEnterを押したときは、ログインではなく登録する
+$("invite-input").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.isComposing) return;
+  e.preventDefault();
   submitAuth("register");
 });
 
@@ -537,6 +555,7 @@ async function loadBootstrap() {
   renderXmasBadgeSection();
   renderEugenolSection();
   renderStarSection();
+  renderInviteSection();
   renderStandingSection();
   renderStandingNotice();
   renderRecoveryAlert();
@@ -3246,6 +3265,7 @@ function showSettingsPanel(name) {
     $("admin-error").textContent = "";
     loadAdminSettings();
   }
+  if (name === "invite") loadInvites();
   if (name === "standing") refreshStanding();
   if (name === "security") loadTwoFactor();
 }
@@ -3724,6 +3744,76 @@ function renderStarSection() {
   $("star-description").textContent = `スターメンバーは、管理者が付与する特別なメンバーです。${mb(state.limits.starFile)}までのファイル（画像は${mb(state.limits.starImage)}まで）を送れます。名前の横にバッジは表示されません。`;
   $("star-description").classList.toggle("hidden", !star);
 }
+
+// ----- 招待コード(発行できる人だけに出る) -----
+const showInvite = (code) => `${code.slice(0, 5)}-${code.slice(5)}`;
+const inviteTime = (t) => new Date(t).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function renderInviteSection() {
+  $("invite-nav").classList.toggle("hidden", !state.me.canInvite);
+  if (!state.me.canInvite && $("invite-nav").hasAttribute("aria-current")) showSettingsPanel("profile");
+}
+
+function renderInvites(d) {
+  Object.assign(state.names, d.names);
+  $("invite-description").textContent = `1つのコードで1人が登録できます。有効期間は7日で、未使用のコードは${d.max}個まで持てます`;
+  const list = $("invite-list");
+  list.replaceChildren();
+  if (!d.invites.length) list.appendChild(el("li", "note", "まだありません"));
+  for (const x of d.invites) {
+    const li = el("li", "block-item");
+    const info = el("div", "invite-info");
+    info.appendChild(el("span", "invite-code", showInvite(x.code)));
+    if (state.me.admin) info.appendChild(el("small", null, `発行: ${nameWithId(x.createdBy)}`));
+    info.appendChild(el("small", null, x.usedBy
+      ? `${nameWithId(x.usedBy)} が登録（${inviteTime(x.usedAt)}）`
+      : x.paused ? "発行した人に許可がないか、停止中のため、今は使えません" : `未使用（${inviteTime(x.expiresAt)} まで）`));
+    li.appendChild(info);
+    if (!x.usedBy) {
+      const actions = el("div", "invite-actions");
+      const copy = el("button", "small-green", "コピー");
+      copy.type = "button";
+      copy.addEventListener("click", () => copyInvite(x.code));
+      const cancel = el("button", "secondary small-green", "取り消す");
+      cancel.type = "button";
+      cancel.addEventListener("click", () => {
+        if (confirm(`招待コード「${showInvite(x.code)}」を取り消しますか？`)) inviteAction(`/api/invites/${x.code}`, "DELETE");
+      });
+      actions.append(copy, cancel);
+      li.appendChild(actions);
+    }
+    list.appendChild(li);
+  }
+}
+
+async function copyInvite(code) {
+  try {
+    await navigator.clipboard.writeText(showInvite(code));
+    $("invite-message").textContent = `「${showInvite(code)}」をコピーしました。`;
+  } catch {
+    $("invite-message").textContent = `コピーできませんでした。「${showInvite(code)}」を選んでコピーしてください。`;
+  }
+}
+
+async function inviteAction(path, method) {
+  $("invite-error").textContent = "";
+  $("invite-message").textContent = "";
+  try {
+    const d = await api(path, { method });
+    renderInvites(d);
+    return d;
+  } catch (e) {
+    $("invite-error").textContent = e instanceof TypeError ? "通信できませんでした。ネットワーク接続を確認してください。" : e.message;
+  }
+}
+const loadInvites = () => inviteAction("/api/invites", "GET");
+
+$("invite-create").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  const d = await inviteAction("/api/invites", "POST");
+  e.target.disabled = false;
+  if (d) $("invite-message").textContent = `「${showInvite(d.created)}」を発行しました。招待する人に伝えてください。`;
+});
 
 // ===== アカウントのステータス =====
 const LEVELS = ["good", "limited", "very_limited", "at_risk", "suspended"];
@@ -4520,6 +4610,10 @@ function renderCallHours(h) {
 
 function renderAdminSettings(d) {
   renderCallHours(d.callHours);
+  for (const key of ["stars", "users"]) {
+    $(`invite-${key}`).checked = d.invitePolicy[key];
+    $(`invite-${key}`).disabled = false;
+  }
   Object.assign(state.names, d.names);
   const userRows = (list, names, emptyText, removable, onRemove) => {
     list.replaceChildren();
@@ -4581,6 +4675,13 @@ async function saveAdmin(kind, json) {
     $("admin-error").textContent = e instanceof TypeError ? "保存できませんでした。ネットワーク接続を確認してください。" : e.message;
     return false;
   }
+}
+
+for (const key of ["stars", "users"]) {
+  $(`invite-${key}`).addEventListener("change", (e) => {
+    e.target.disabled = true;
+    saveAdmin("invites", { [key]: e.target.checked });
+  });
 }
 
 for (const [form, input, kind] of [["admin-friend-form", "admin-friend-input", "friends"], ["admin-star-form", "admin-star-input", "stars"], ["admin-admin-form", "admin-admin-input", "admins"]]) {

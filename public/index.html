@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#06c755">
   <meta name="mobile-web-app-capable" content="yes">
   <title>PeerLINE</title>
-  <link rel="icon" type="image/png" sizes="300x300" href="peerline.png">
-  <link rel="apple-touch-icon" href="peerline-192.png">
+  <link rel="icon" type="image/png" sizes="300x300" href="peerline-countdown.png">
+  <link rel="apple-touch-icon" href="newyearcountdown/peerline-countdown-192.png">
   <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="extras.css">
@@ -30,6 +30,10 @@
       <div id="totp-field" class="hidden">
         <input type="text" id="totp-input" placeholder="6桁のコード または バックアップコード" aria-label="2段階認証のコード" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="20" />
         <p class="note">認証アプリもバックアップコードも使えない場合は、下の「パスワードを忘れた方」から再設定を申請してください。</p>
+      </div>
+      <div id="invite-field" class="hidden">
+        <input type="text" id="invite-input" placeholder="招待コード (例: ABCDE-FGHJK)" aria-label="招待コード" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
+        <p class="note">新しく登録するには、招待コードが必要です。コードを発行できる人からもらってください。</p>
       </div>
       <div class="btn-group">
         <button type="submit" id="login-btn">ログイン</button>
@@ -215,6 +219,7 @@
         <button type="button" data-panel="privacy">プライバシーとブロック</button>
         <button type="button" data-panel="eugenol">Eugenol連携</button>
         <button type="button" data-panel="star">スターメンバー</button>
+        <button type="button" data-panel="invite" id="invite-nav" class="hidden">招待コード</button>
         <button type="button" data-panel="admin" id="admin-nav" class="hidden">管理者</button>
         <div id="app-version" class="app-version"></div>
       </nav>
@@ -356,6 +361,17 @@
             </div>
           </section>
 
+          <section class="settings-panel" data-panel="invite">
+            <div class="set-row">
+              <div class="set-label">招待コードを発行<small id="invite-description"></small></div>
+              <button type="button" id="invite-create">発行する</button>
+            </div>
+            <p id="invite-message" class="note" role="status"></p>
+            <p id="invite-error" class="error" role="alert"></p>
+            <h4>発行したコード</h4>
+            <ul id="invite-list" class="block-list"></ul>
+          </section>
+
           <section class="settings-panel" data-panel="admin">
             <label class="set-row switch">
             <span class="set-label">認証マークを自分にだけ表示する<small>オフにすると、全員に表示されます</small></span>
@@ -400,6 +416,16 @@
               <div class="set-label">ペナルティ・アカウント停止<small>ルール違反への警告や、一時的・永久的なアカウント停止を行えます</small></div>
               <button type="button" id="open-penalty-btn" class="header-btn">開く</button>
             </div>
+            <h4>招待コードの発行</h4>
+            <p class="note">新しく登録するには、招待コードが必要です。管理者はいつでも発行できます。許可を外すと、その人たちが発行した未使用のコードも使えなくなります。</p>
+            <label class="set-row switch">
+              <span class="set-label">スターメンバーに発行を許可する</span>
+              <input type="checkbox" id="invite-stars" />
+            </label>
+            <label class="set-row switch">
+              <span class="set-label">一般ユーザーに発行を許可する<small>スターメンバーを含む全員が発行できるようになります</small></span>
+              <input type="checkbox" id="invite-users" />
+            </label>
             <h4>新しく登録した人と自動で友だちになる人</h4>
             <ul id="admin-friends" class="block-list"></ul>
             <form id="admin-friend-form" class="search-box" autocomplete="off">
